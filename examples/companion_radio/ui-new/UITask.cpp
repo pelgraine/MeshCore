@@ -33,6 +33,11 @@
 
 #include "icons.h"
 
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+  // In examples/companion_radio/main.cpp: 1 = saved, 0 = no SD card, -1 = failed
+  extern int sdSettingsBackupNow();
+#endif
+
 #ifdef MORSE_COMPOSE_ENABLED
   #include "MorseScreen.h"
 #endif
@@ -106,6 +111,9 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+    SDBACKUP,
+#endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
 #endif
@@ -118,6 +126,13 @@ class HomeScreen : public UIScreen {
   NodePrefs* _node_prefs;
   uint8_t _page;
   bool _shutdown_init;
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+  // SD backup tile: REQUESTED (long press) -> render() draws "saving..." ->
+  // SAVING -> poll() runs the backup -> SAVED / NO_CARD / FAILED, shown until
+  // the page changes.
+  enum SdBackupState : uint8_t { SDB_IDLE, SDB_REQUESTED, SDB_SAVING, SDB_SAVED, SDB_NO_CARD, SDB_FAILED };
+  uint8_t _sd_backup_state;
+#endif
 #ifdef HELTEC_MESH_POCKET
   bool _display_blanked;
   bool _just_blanked;
@@ -259,6 +274,9 @@ public:
   HomeScreen(UITask* task, mesh::RTCClock* rtc, SensorManager* sensors, NodePrefs* node_prefs)
      : _task(task), _rtc(rtc), _sensors(sensors), _node_prefs(node_prefs), _page(0),
        _shutdown_init(false),
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+       _sd_backup_state(SDB_IDLE),
+#endif
 #ifdef HELTEC_MESH_POCKET
        _display_blanked(false), _just_blanked(false), _batt_render_count(0),
 #endif
@@ -302,6 +320,14 @@ public:
     if (_shutdown_init && !_task->isButtonPressed()) {  // must wait for USR button to be released
       _task->shutdown();
     }
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+    // Run the backup once "saving..." is on screen, or straight away if the
+    // screen is off (render() isn't called then). Blocks until the copy is done.
+    if (_sd_backup_state == SDB_SAVING || (_sd_backup_state == SDB_REQUESTED && !display.isOn())) {
+      int r = sdSettingsBackupNow();
+      _sd_backup_state = (r > 0) ? SDB_SAVED : (r == 0) ? SDB_NO_CARD : SDB_FAILED;
+    }
+#endif
   }
 
   int render(DisplayDriver& display) override {
@@ -629,6 +655,29 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+    } else if (_page == HomePage::SDBACKUP) {
+      display.setTextSize(1);
+      if (_sd_backup_state == SDB_IDLE) {
+        display.setColor(UIColor::primary_txt);
+        display.drawTextCentered(display.width() / 2, 30, "SD backup");
+        display.setColor(UIColor::secondary_txt);
+        display.drawTextCentered(display.width() / 2, 64 - 11, "backup: " PRESS_LABEL);
+      } else {
+        display.setColor(UIColor::warning_txt);
+        if (_sd_backup_state == SDB_REQUESTED || _sd_backup_state == SDB_SAVING) {
+          display.drawTextCentered(display.width() / 2, 34, "saving...");
+          _sd_backup_state = SDB_SAVING;   // drawn: poll() runs the backup next
+          return 100;                       // redraw soon after it finishes
+        } else if (_sd_backup_state == SDB_SAVED) {
+          display.drawTextCentered(display.width() / 2, 34, "saved!");
+        } else if (_sd_backup_state == SDB_NO_CARD) {
+          display.drawTextCentered(display.width() / 2, 34, "no SD card");
+        } else {
+          display.drawTextCentered(display.width() / 2, 34, "failed!");
+        }
+      }
+#endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::corp_blue);
@@ -661,10 +710,16 @@ public:
 #endif // HELTEC_MESH_POCKET
     if (c == KEY_LEFT || c == KEY_PREV) {
       _page = (_page + HomePage::Count - 1) % HomePage::Count;
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+      _sd_backup_state = SDB_IDLE;   // result shows until the page changes
+#endif
       return true;
     }
     if (c == KEY_NEXT || c == KEY_RIGHT) {
       _page = (_page + 1) % HomePage::Count;
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+      _sd_backup_state = SDB_IDLE;   // result shows until the page changes
+#endif
       if (_page == HomePage::RECENT) {
         _task->showAlert("Recent adverts", 800);
       }
@@ -714,6 +769,12 @@ public:
     }
     if (c == KEY_SELECT && _page == HomePage::DISCOVERY) {
       discovery_disp_names = !discovery_disp_names;
+      return true;
+    }
+#endif
+#if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
+    if (c == KEY_ENTER && _page == HomePage::SDBACKUP) {
+      _sd_backup_state = SDB_REQUESTED;   // render() shows "saving...", then poll() backs up
       return true;
     }
 #endif

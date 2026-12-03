@@ -128,6 +128,7 @@ static bool sdCardReady = false;
 
 // Copies a file byte-for-byte between two filesystem objects.
 // Works across LittleFS <-> SD because both use the Arduino File API.
+// Returns false if either file can't be opened or a write comes up short.
 static bool copyFile(fs::FS& srcFS, const char* srcPath,
                      fs::FS& dstFS, const char* dstPath) {
   File src = srcFS.open(srcPath, "r");
@@ -136,13 +137,14 @@ static bool copyFile(fs::FS& srcFS, const char* srcPath,
   if (!dst) { src.close(); return false; }
 
   uint8_t buf[128];
-  while (src.available()) {
+  bool ok = true;
+  while (ok && src.available()) {
     int n = src.read(buf, sizeof(buf));
-    if (n > 0) dst.write(buf, n);
+    if (n > 0 && dst.write(buf, n) != (size_t)n) ok = false;
   }
   src.close();
   dst.close();
-  return true;
+  return ok;
 }
 
 // Mounts the SD card on the radio's SPI bus. Call after radio_init().
@@ -174,28 +176,37 @@ static void mountSDCard() {
 }
 
 // Backup prefs, channels, identity and contacts from LittleFS to SD card.
-static void backupSettingsToSD() {
-  if (!sdCardReady) return;
+// Returns false if the card isn't mounted or any file fails to copy.
+// Files missing from LittleFS are skipped and don't count as a failure.
+static bool backupSettingsToSD() {
+  if (!sdCardReady) return false;
+
+  bool ok = true;
 
   if (!SD.exists("/meshcore")) SD.mkdir("/meshcore");
   if (!SD.exists(SD_BACKUP_DIR)) SD.mkdir(SD_BACKUP_DIR);
 
   if (LittleFS.exists("/prefs.json")) {
-    copyFile(LittleFS, "/prefs.json", SD, SD_BACKUP_DIR "/prefs.json");
+    ok = copyFile(LittleFS, "/prefs.json", SD, SD_BACKUP_DIR "/prefs.json") && ok;
   }
   if (LittleFS.exists("/channels2")) {
-    copyFile(LittleFS, "/channels2", SD, SD_BACKUP_DIR "/channels.bin");
+    ok = copyFile(LittleFS, "/channels2", SD, SD_BACKUP_DIR "/channels.bin") && ok;
   }
   if (LittleFS.exists("/identity/_main.id")) {
     if (!SD.exists(SD_BACKUP_DIR "/identity")) SD.mkdir(SD_BACKUP_DIR "/identity");
-    copyFile(LittleFS, "/identity/_main.id", SD, SD_BACKUP_DIR "/identity/_main.id");
+    ok = copyFile(LittleFS, "/identity/_main.id", SD, SD_BACKUP_DIR "/identity/_main.id") && ok;
   }
   if (LittleFS.exists("/contacts3")) {
-    copyFile(LittleFS, "/contacts3", SD, SD_BACKUP_DIR "/contacts.bin");
+    ok = copyFile(LittleFS, "/contacts3", SD, SD_BACKUP_DIR "/contacts.bin") && ok;
   }
 
   digitalWrite(SDCARD_CS, HIGH);  // Release SD CS
-  MESH_DEBUG_PRINTLN("Settings backed up to SD");
+  if (ok) {
+    MESH_DEBUG_PRINTLN("Settings backed up to SD");
+  } else {
+    MESH_DEBUG_PRINTLN("SD backup: a file failed to copy");
+  }
+  return ok;
 }
 
 // Restore prefs, channels, identity and contacts from SD card to LittleFS,
@@ -241,6 +252,15 @@ static bool restoreSettingsFromSD() {
 
   digitalWrite(SDCARD_CS, HIGH);
   return restored;
+}
+
+// On-demand backup for the home screen's SD backup tile (ui-new/UITask.cpp).
+// If no card was found at boot, tries to mount it again first.
+// Returns 1 = saved, 0 = no SD card, -1 = a file failed to copy.
+int sdSettingsBackupNow() {
+  if (!sdCardReady) mountSDCard();
+  if (!sdCardReady) return 0;
+  return backupSettingsToSD() ? 1 : -1;
 }
 #endif
 
