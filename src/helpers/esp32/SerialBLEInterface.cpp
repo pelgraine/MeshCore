@@ -1,8 +1,8 @@
 #include "SerialBLEInterface.h"
 #include "esp_mac.h"
-#ifdef BLE_GARMIN
 #include "esp_gap_ble_api.h"
-#endif
+#include "esp_idf_version.h"
+#include "sdkconfig.h"
 
 // See the following for generating UUIDs:
 // https://www.uuidgenerator.net/
@@ -152,6 +152,55 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
   if (cmpl.success) {
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Success");
     deviceConnected = true;
+
+    // Ported from Meck: ask the peer for a faster link so contact sync is
+    // quicker. The peer address comes from the event itself (a bonded peer can
+    // reach this callback before onConnect()). Each request is only compiled
+    // where the Bluedroid headers declare it: the connection-interval and data
+    // length requests need BLE 4.2 features, the 2M PHY request needs BLE 5
+    // (not available on the original ESP32), and IDF 5 renamed
+    // esp_ble_gap_set_prefered_phy to esp_ble_gap_set_preferred_phy.
+#if defined(CONFIG_BT_BLE_42_FEATURES_SUPPORTED) || !defined(CONFIG_BT_BLE_50_FEATURES_SUPPORTED)
+    // Units are 1.25ms.
+    esp_ble_conn_update_params_t conn_params;
+    memcpy(conn_params.bda, cmpl.bd_addr, 6);
+  #ifdef BLE_GARMIN
+    // Watch link: a message every few minutes does not need a 15 ms interval,
+    // and a fast interval keeps the watch radio (and this stack) busy all day.
+    conn_params.min_int = 80;   // 100ms  (80 x 1.25ms)
+    conn_params.max_int = 160;  // 200ms  (160 x 1.25ms)
+    conn_params.latency = 2;    // peer may skip 2 intervals when idle
+    conn_params.timeout = 600;  // 6 seconds supervision timeout
+    esp_ble_gap_update_conn_params(&conn_params);
+    BLE_DEBUG_PRINTLN(" - Requested relaxed connection interval (100-200ms)");
+  #else
+    conn_params.min_int = 12;   // 15ms   (12 x 1.25ms)
+    conn_params.max_int = 16;   // 20ms   (16 x 1.25ms)
+    conn_params.latency = 0;    // no skipped intervals
+    conn_params.timeout = 400;  // 4 seconds supervision timeout
+    esp_ble_gap_update_conn_params(&conn_params);
+    BLE_DEBUG_PRINTLN(" - Requested fast connection interval (15-20ms)");
+  #endif
+#endif
+
+#ifdef CONFIG_BT_BLE_50_FEATURES_SUPPORTED
+    // Request 2M PHY for doubled air data rate (BLE 5)
+  #if ESP_IDF_VERSION_MAJOR >= 5
+    esp_ble_gap_set_preferred_phy(cmpl.bd_addr,
+  #else
+    esp_ble_gap_set_prefered_phy(cmpl.bd_addr,
+  #endif
+                                  0,   // all_phys: no preference flags, use tx/rx masks
+                                  ESP_BLE_GAP_PHY_2M_PREF_MASK,
+                                  ESP_BLE_GAP_PHY_2M_PREF_MASK,
+                                  ESP_BLE_GAP_PHY_OPTIONS_NO_PREF);
+    BLE_DEBUG_PRINTLN(" - Requested 2M PHY");
+#endif
+
+#if defined(CONFIG_BT_BLE_42_FEATURES_SUPPORTED) || !defined(CONFIG_BT_BLE_50_FEATURES_SUPPORTED)
+    esp_ble_gap_set_pkt_data_len(cmpl.bd_addr, 251);   // Request DLE (max link-layer PDU)
+    BLE_DEBUG_PRINTLN(" - Requested DLE (251 bytes)");
+#endif
   } else {
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Failure*");
 
@@ -292,7 +341,7 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
   return 0;
 }
 
-#define  BLE_WRITE_MIN_INTERVAL   60
+#define  BLE_WRITE_MIN_INTERVAL   7
 
 bool SerialBLEInterface::isWriteBusy() const {
   return millis() < _last_write + BLE_WRITE_MIN_INTERVAL;   // still too soon to start another write?
