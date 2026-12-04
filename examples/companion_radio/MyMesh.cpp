@@ -5,6 +5,13 @@
 #include <WiFi.h>
 #endif
 #include <Mesh.h>
+#include "DiagTiming.h"
+
+#ifdef DIAG_TIMING
+// Test builds only: marks each contact sync in the serial output (ESP32 path).
+static uint32_t diag_sync_sent = 0;
+static uint32_t diag_sync_start_ms = 0;
+#endif
 
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
@@ -1368,6 +1375,12 @@ void MyMesh::handleCmdFrame(size_t len) {
       _iter_started = true;
       _most_recent_lastmod = 0;
       _serial->setFastMode(true);  // switch to fast BLE interval for bulk contact streaming
+#ifdef DIAG_TIMING
+      diag_sync_sent = 0;
+      diag_sync_start_ms = millis();
+      Serial.printf("[diag] contact sync start: since=%lu (0 = all), %lu contacts stored\n",
+                    (unsigned long)_iter_filter_since, (unsigned long)count);
+#endif
     }
   } else if (cmd_frame[0] == CMD_SET_ADVERT_NAME && len >= 2) {
     int nlen = len - 1;
@@ -2584,6 +2597,9 @@ void MyMesh::checkSerialInterface() {
         if (contact.lastmod > _iter_filter_since) { // apply the 'since' filter
           if (writeContactRespFrame(RESP_CODE_CONTACT, contact) == 0) break;  // queue full
           queued++;
+#ifdef DIAG_TIMING
+          diag_sync_sent++;
+#endif
           if (contact.lastmod > _most_recent_lastmod) {
             _most_recent_lastmod = contact.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
           }
@@ -2596,6 +2612,10 @@ void MyMesh::checkSerialInterface() {
         _iter_started = false;
         _serial->setFastMode(false);  // sync done -- dial back to idle BLE interval
         done = true;
+#ifdef DIAG_TIMING
+        Serial.printf("[diag] contact sync end: %lu contacts sent in %lu ms\n",
+                      (unsigned long)diag_sync_sent, (unsigned long)(millis() - diag_sync_start_ms));
+#endif
       }
     }
 #else
@@ -2622,12 +2642,12 @@ void MyMesh::checkSerialInterface() {
 }
 
 void MyMesh::loop() {
-  BaseChatMesh::loop();
+  DIAG_TIME(DIAG_RADIO, BaseChatMesh::loop());
 
   if (_cli_rescue) {
     checkCLIRescueCmd();
   } else {
-    checkSerialInterface();
+    DIAG_TIME(DIAG_APP, checkSerialInterface());
 #if defined(ENABLE_WIFI_INTERFACE) && defined(RP2040_PLATFORM) && !defined(ENABLE_USB_INTERFACE)
     // RP2040 WiFi builds are headless and have no way into the rescue CLI (that needs a
     // display + long-press), so serve config commands on the otherwise unused USB serial
@@ -2641,7 +2661,7 @@ void MyMesh::loop() {
     // flash-indexed boards persist each mutation immediately via commitContact(), so the
     // deferred/full-rewrite saveContacts() (incompatible with the sparse/tombstoned record
     // layout) must NOT run here -- just clear the (otherwise unused) timer.
-    saveContacts();
+    DIAG_TIME(DIAG_SAVE, saveContacts());
 #endif
     dirty_contacts_expiry = 0;
   }

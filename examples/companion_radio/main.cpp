@@ -1,6 +1,7 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#include "DiagTiming.h"
 
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
@@ -276,6 +277,140 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 
 /* END GLOBAL OBJECTS */
 
+#ifdef DIAG_TIMING
+// ---------------------------------------------------------------------------
+// Test-build diagnostics (-D DIAG_TIMING=1): a start-up step log and loop timing,
+// printed on USB serial. Not compiled into any other build.
+//
+// On boards whose USB serial is the ESP32-S3's own USB port, anything printed
+// before the computer has the port open is lost, and every reset drops the
+// connection. So the start-up log is also kept in memory, and a separate task
+// re-prints it every 2 seconds until setup() finishes (forever, if start-up stops).
+// ---------------------------------------------------------------------------
+#include <esp_system.h>
+#include <stdarg.h>
+
+uint32_t diag_part_us[DIAG_PART_COUNT];
+int16_t diag_radio_first_status = 0;  // set by CustomLR2021::std_init() in DIAG_TIMING builds:
+int16_t diag_radio_init_status = 0;   //   first begin() attempt, and the final result
+
+static char diag_log[1536];
+static volatile size_t diag_log_len = 0;
+static char diag_last_step[64] = "start";
+static volatile uint32_t diag_last_step_ms = 0;
+static volatile bool diag_setup_done = false;
+
+static const char* diagResetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_EXT:       return "external reset pin";
+    case ESP_RST_SW:        return "software restart";
+    case ESP_RST_PANIC:     return "crash (panic)";
+    case ESP_RST_INT_WDT:   return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:  return "task watchdog";
+    case ESP_RST_WDT:       return "other watchdog";
+    case ESP_RST_DEEPSLEEP: return "wake from deep sleep";
+    case ESP_RST_BROWNOUT:  return "brownout (supply voltage dropped)";
+    case ESP_RST_SDIO:      return "SDIO";
+    default:                return "unknown";
+  }
+}
+
+// Records one start-up step: prints it now and adds it to the in-memory log.
+static void diagStepf(const char* fmt, ...) {
+  char step[64];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(step, sizeof(step), fmt, args);
+  va_end(args);
+
+  uint32_t now = millis();
+  strncpy(diag_last_step, step, sizeof(diag_last_step) - 1);
+  diag_last_step[sizeof(diag_last_step) - 1] = 0;
+  diag_last_step_ms = now;
+
+  size_t len = diag_log_len;
+  int n = snprintf(&diag_log[len], sizeof(diag_log) - len, "  %6lu ms  %s\n", (unsigned long)now, step);
+  if (n > 0 && len + n < sizeof(diag_log)) diag_log_len = len + n;
+
+  Serial.printf("[diag] %lu ms: %s\n", (unsigned long)now, step);
+}
+#define DIAG_STEP(...) diagStepf(__VA_ARGS__)
+
+static void diagPrintStartupLog() {
+  Serial.printf("[diag] start-up log (reset reason: %s):\n", diagResetReason());
+  Serial.write((const uint8_t*)diag_log, diag_log_len);
+}
+
+// Re-prints the start-up log every 2 s until setup() finishes.
+static void diagWatcherTask(void*) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    if (diag_setup_done) break;
+    Serial.printf("[diag] %lu ms: start-up not finished, last step: %s (at %lu ms)\n",
+                  (unsigned long)millis(), diag_last_step, (unsigned long)diag_last_step_ms);
+    diagPrintStartupLog();
+  }
+  vTaskDelete(NULL);
+}
+
+// Loop timing: a breakdown for any loop pass over DIAG_SLOW_PASS_US, plus a summary
+// every DIAG_SUMMARY_MS. Parts are timed with DIAG_TIME() (DiagTiming.h).
+#define DIAG_SLOW_PASS_US  100000UL   // 100 ms
+#define DIAG_SUMMARY_MS     10000UL   // 10 s
+
+static uint32_t diag_pass_start_us = 0;
+static uint32_t diag_window_start_ms = 0;
+static uint32_t diag_window_passes = 0;
+static uint32_t diag_window_max_us = 0;
+static uint64_t diag_window_total_us = 0;
+
+static void diagLoopStart() {
+  diag_pass_start_us = micros();
+  memset(diag_part_us, 0, sizeof(diag_part_us));
+}
+
+static void diagLoopEnd() {
+  uint32_t pass_us = micros() - diag_pass_start_us;
+
+  if (pass_us >= DIAG_SLOW_PASS_US) {
+    uint32_t parts_us = 0;
+    for (int i = 0; i < DIAG_PART_COUNT; i++) parts_us += diag_part_us[i];
+    uint32_t other_us = (pass_us > parts_us) ? pass_us - parts_us : 0;
+    Serial.printf("[diag] slow loop pass %lu ms: radio %lu, app %lu, save %lu, iface %lu, gps %lu, screen %lu, clock %lu, board %lu, other %lu (ms)\n",
+                  (unsigned long)(pass_us / 1000),
+                  (unsigned long)(diag_part_us[DIAG_RADIO] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_APP] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_SAVE] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_IFACE] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_SENSORS] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_SCREEN] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_CLOCK] / 1000),
+                  (unsigned long)(diag_part_us[DIAG_BOARD] / 1000),
+                  (unsigned long)(other_us / 1000));
+  }
+
+  diag_window_passes++;
+  diag_window_total_us += pass_us;
+  if (pass_us > diag_window_max_us) diag_window_max_us = pass_us;
+
+  uint32_t now = millis();
+  if (now - diag_window_start_ms >= DIAG_SUMMARY_MS) {
+    Serial.printf("[diag] last %lu s: %lu loop passes, average %lu us, longest %lu ms\n",
+                  (unsigned long)((now - diag_window_start_ms) / 1000),
+                  (unsigned long)diag_window_passes,
+                  (unsigned long)(diag_window_total_us / diag_window_passes),
+                  (unsigned long)(diag_window_max_us / 1000));
+    diag_window_start_ms = now;
+    diag_window_passes = 0;
+    diag_window_total_us = 0;
+    diag_window_max_us = 0;
+  }
+}
+#else
+  #define DIAG_STEP(...)
+#endif
+
 void halt() {
   while (1) ;
 }
@@ -292,7 +427,12 @@ void halt() {
 
 void setup() {
   Serial.begin(115200);
+#ifdef DIAG_TIMING
+  xTaskCreatePinnedToCore(diagWatcherTask, "diag", 3072, NULL, 1, NULL, 0);
+#endif
+  DIAG_STEP("setup start, reset reason: %s", diagResetReason());
   board.begin();
+  DIAG_STEP("board.begin done (radio power on)");
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.begin();
@@ -309,9 +449,15 @@ void setup() {
     disp->drawTextCentered(disp->width() / 2, 28, "Loading...");
     disp->endFrame();
   }
+  DIAG_STEP("display %s", disp ? "showing Loading..." : "not found");
 #endif
 
-  if (!radio_init()) { halt(); }
+  DIAG_STEP("radio init start");
+  if (!radio_init()) {
+    DIAG_STEP("radio init FAILED, codes %d then %d", (int)diag_radio_first_status, (int)diag_radio_init_status);
+    halt();
+  }
+  DIAG_STEP("radio init ok, first try code %d", (int)diag_radio_first_status);
 
   fast_rng.begin(radio_driver.getRngSeed());
 
@@ -337,14 +483,20 @@ void setup() {
   the_mesh.begin();
 #elif defined(ESP32)
   LittleFS.begin(true);
+  DIAG_STEP("LittleFS mounted");
   #ifdef SD_SETTINGS_BACKUP
   mountSDCard();
+  DIAG_STEP("SD mount done, card %s", sdCardReady ? "found" : "not found");
   restoreSettingsFromSD();   // before store/mesh begin() load prefs, identity, contacts, channels
+  DIAG_STEP("SD restore done");
   #endif
   store.begin();
+  DIAG_STEP("store.begin done");
   the_mesh.begin();
+  DIAG_STEP("mesh.begin done, %d contacts", the_mesh.getNumContacts());
   #ifdef SD_SETTINGS_BACKUP
   backupSettingsToSD();      // after begin(), so a first-boot identity is included
+  DIAG_STEP("SD backup done");
   #endif
 #else
   #error "need to define filesystem"
@@ -373,6 +525,7 @@ void setup() {
 #if defined(BLE_PIN_CODE)
   bluetooth_interface.begin(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
+  DIAG_STEP("Bluetooth started");
 #endif
 
 // add wifi interface
@@ -440,18 +593,28 @@ void setup() {
 #endif
 
   the_mesh.startInterface(interface_manager);
+  DIAG_STEP("app interfaces started");
   sensors.begin();
+  DIAG_STEP("sensors started");
 
 #if ENV_INCLUDE_GPS == 1
   the_mesh.applyGpsPrefs();
+  DIAG_STEP("GPS settings applied");
 #endif
 
 #ifdef DISPLAY_CLASS
   ui_task.begin(disp, &sensors, the_mesh.getNodePrefs());  // still want to pass this in as dependency, as prefs might be moved
   the_mesh.setListener(&ui_task);
+  DIAG_STEP("screen ready (home screen)");
 #endif
 
   board.onBootComplete();
+  DIAG_STEP("setup done");
+#ifdef DIAG_TIMING
+  diag_setup_done = true;
+  diagPrintStartupLog();
+  diag_window_start_ms = millis();
+#endif
 
   // [DEBUG] Uncomment to check free heap / offline queue sizing:
   // Serial.println("[HEAP] === After setup ===");
@@ -462,14 +625,17 @@ void setup() {
 }
 
 void loop() {
-  the_mesh.loop();
-  interface_manager.loop();
-  sensors.loop();
-#ifdef DISPLAY_CLASS
-  ui_task.loop();
+#ifdef DIAG_TIMING
+  diagLoopStart();
 #endif
-  rtc_clock.tick();
-  board.loop();
+  the_mesh.loop();   // its parts are timed inside MyMesh::loop()
+  DIAG_TIME(DIAG_IFACE, interface_manager.loop());
+  DIAG_TIME(DIAG_SENSORS, sensors.loop());
+#ifdef DISPLAY_CLASS
+  DIAG_TIME(DIAG_SCREEN, ui_task.loop());
+#endif
+  DIAG_TIME(DIAG_CLOCK, rtc_clock.tick());
+  DIAG_TIME(DIAG_BOARD, board.loop());
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif
@@ -517,5 +683,9 @@ void loop() {
       last_wifi_reconnect_attempt = millis();
     }
   }
+#endif
+
+#ifdef DIAG_TIMING
+  diagLoopEnd();
 #endif
 }

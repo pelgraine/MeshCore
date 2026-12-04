@@ -3,6 +3,12 @@
 #include <RadioLib.h>
 #include "MeshCore.h"
 
+#ifdef DIAG_TIMING
+  // test builds only: defined in examples/companion_radio/main.cpp
+  extern int16_t diag_radio_first_status;  // result of the first begin() attempt
+  extern int16_t diag_radio_init_status;   // final result (after the no-TCXO retry, if one ran)
+#endif
+
 class CustomLR2021 : public LR2021 {
   uint32_t _preambleMillis = 66;
   uint32_t _maxPayloadMillis = 3934;
@@ -44,11 +50,17 @@ class CustomLR2021 : public LR2021 {
     #endif
   #endif
       int status = begin(LORA_FREQ, LORA_BW, LORA_SF, cr, RADIOLIB_LR2021_LORA_SYNC_WORD_PRIVATE, LORA_TX_POWER, 16, tcxo);
+  #ifdef DIAG_TIMING
+      diag_radio_first_status = status;
+  #endif
       // if radio init fails with -707/-706, try again with tcxo voltage set to 0.0f
       if (status == RADIOLIB_ERR_SPI_CMD_FAILED || status == RADIOLIB_ERR_SPI_CMD_INVALID) {
         tcxo = 0.0f;
         status = begin(LORA_FREQ, LORA_BW, LORA_SF, cr, RADIOLIB_LR2021_LORA_SYNC_WORD_PRIVATE, LORA_TX_POWER, 16, tcxo);
       }
+  #ifdef DIAG_TIMING
+      diag_radio_init_status = status;
+  #endif
       if (status != RADIOLIB_ERR_NONE) {
         Serial.print("ERROR: radio init failed: ");
         Serial.println(status);
