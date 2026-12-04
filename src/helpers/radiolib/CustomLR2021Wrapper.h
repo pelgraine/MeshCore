@@ -96,6 +96,16 @@ public:
     _radio->setPreambleLength(preambleLengthForSF(getSpreadingFactor())); // overcomes weird issues with small and big pkts
   }
 
+  // AGC reset. The base version only puts the radio to sleep. The LR2021 then stays asleep
+  // (BUSY held high), and startReceive() never wakes it, because every command first waits
+  // for BUSY to go low: each loop pass waited out RadioLib's 1 s BUSY timeout. So wake it
+  // straight after the sleep, as lr11x0ResetAGC() does for the LR1110/LR1121.
+  void doResetAGC() override {
+    auto r = (CustomLR2021 *)_radio;
+    r->sleep(true, 0);                             // warm sleep (settings kept), as before
+    r->standby(RADIOLIB_LR2021_STANDBY_RC, true);  // wake: selects the chip without waiting for BUSY
+  }
+
   float getLastRSSI() const override { return ((CustomLR2021 *)_radio)->getRSSI(); }
   float getLastSNR() const override { return ((CustomLR2021 *)_radio)->getSNR(); }
 
