@@ -8,6 +8,12 @@
 void TBeam1W2Board::begin() {
   ESP32Board::begin();
 
+  // The SD card shares the radio's SPI wires (MOSI 11, MISO 12, SCK 13). Hold its
+  // select pin high (card not selected) before the radio starts, so a card in the
+  // slot can't answer on the shared wires while the radio is being set up.
+  pinMode(SDCARD_CS, OUTPUT);
+  digitalWrite(SDCARD_CS, HIGH);
+
   // Power on radio module (must be done before radio init)
   pinMode(RADIO_LDO_EN, OUTPUT);
   digitalWrite(RADIO_LDO_EN, HIGH);
