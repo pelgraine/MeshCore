@@ -5,6 +5,7 @@
 #endif
 
 #include <math.h>
+#include "helpers/DiagRadioTiming.h"   // test builds only (DIAG_TIMING); does nothing otherwise
 
 namespace mesh {
 
@@ -64,12 +65,15 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
 }
 
 void Dispatcher::loop() {
+  DIAG_RSTART();
   if (millisHasNowPassed(next_floor_calib_time)) {
     _radio->triggerNoiseFloorCalibrate(getInterferenceThreshold());
     _radio->setCADEnabled(getCADEnabled());
     next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
   }
+  DIAG_RLAP(DIAG_R_CALIB);
   _radio->loop();
+  DIAG_RLAP(DIAG_R_LOOP);
 
   // check for radio 'stuck' in mode other than Rx
   bool is_recv = _radio->isInRecvMode();
@@ -82,6 +86,7 @@ void Dispatcher::loop() {
   if (!is_recv && _ms->getMillis() - radio_nonrx_start > 8000) {   // radio has not been in Rx mode for 8 seconds!
     _err_flags |= ERR_EVENT_STARTRX_TIMEOUT;
   }
+  DIAG_RLAP(DIAG_R_RXMODE);
 
   if (outbound) {  // waiting for outbound send to be completed
     if (_radio->isSendComplete()) {
@@ -123,17 +128,20 @@ void Dispatcher::loop() {
       releasePacket(outbound);  // return to pool
       outbound = NULL;
     } else {
+      DIAG_RLAP(DIAG_R_OUTBOUND);
       return;  // can't do any more radio activity until send is complete or timed out
     }
 
     // going back into receive mode now...
     next_agc_reset_time = futureMillis(getAGCResetInterval());
   }
+  DIAG_RLAP(DIAG_R_OUTBOUND);
 
   if (getAGCResetInterval() > 0 && millisHasNowPassed(next_agc_reset_time)) {
     _radio->resetAGC();
     next_agc_reset_time = futureMillis(getAGCResetInterval());
   }
+  DIAG_RLAP(DIAG_R_AGC);
 
   // check inbound (delayed) queue
   {
@@ -142,8 +150,11 @@ void Dispatcher::loop() {
       processRecvPacket(pkt);
     }
   }
+  DIAG_RLAP(DIAG_R_INBOUND);
   checkRecv();
+  DIAG_RLAP(DIAG_R_RECV);
   checkSend();
+  DIAG_RLAP(DIAG_R_SEND);
 }
 
 bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {

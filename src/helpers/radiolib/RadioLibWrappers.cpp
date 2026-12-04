@@ -1,6 +1,7 @@
 
 #define RADIOLIB_STATIC_ONLY 1
 #include "RadioLibWrappers.h"
+#include "../DiagRadioTiming.h"   // test builds only (DIAG_TIMING); does nothing otherwise
 
 #define STATE_IDLE       0
 #define STATE_RX         1
@@ -89,8 +90,11 @@ void RadioLibWrapper::resetAGC() {
 
 void RadioLibWrapper::loop() {
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
-    if (!isReceivingPacket()) {
-      int rssi = getCurrentRSSI();
+    bool receiving;
+    DIAG_RTIME(DIAG_R_IRQ, receiving = isReceivingPacket());
+    if (!receiving) {
+      int rssi;
+      DIAG_RTIME(DIAG_R_RSSI, rssi = getCurrentRSSI());
       if (rssi < _noise_floor + SAMPLING_THRESHOLD) {  // only consider samples below current floor + sampling THRESHOLD
         _num_floor_samples++;
         _floor_sample_sum += rssi;

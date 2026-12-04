@@ -2,6 +2,7 @@
 #include <Mesh.h>
 #include "MyMesh.h"
 #include "DiagTiming.h"
+#include <helpers/DiagRadioTiming.h>
 
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
@@ -291,6 +292,7 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 #include <stdarg.h>
 
 uint32_t diag_part_us[DIAG_PART_COUNT];
+uint32_t diag_radio_us[DIAG_R_PART_COUNT];   // parts of the radio figure (DiagRadioTiming.h)
 int16_t diag_radio_first_status = 0;  // set by CustomLR2021::std_init() in DIAG_TIMING builds:
 int16_t diag_radio_init_status = 0;   //   first begin() attempt, and the final result
 
@@ -368,6 +370,7 @@ static uint64_t diag_window_total_us = 0;
 static void diagLoopStart() {
   diag_pass_start_us = micros();
   memset(diag_part_us, 0, sizeof(diag_part_us));
+  memset(diag_radio_us, 0, sizeof(diag_radio_us));
 }
 
 static void diagLoopEnd() {
@@ -388,6 +391,17 @@ static void diagLoopEnd() {
                   (unsigned long)(diag_part_us[DIAG_CLOCK] / 1000),
                   (unsigned long)(diag_part_us[DIAG_BOARD] / 1000),
                   (unsigned long)(other_us / 1000));
+    Serial.printf("[diag]   radio parts: calib %lu, sampling %lu (irq %lu, rssi %lu), rx-mode %lu, send-wait %lu, agc %lu, inbound %lu, receive %lu, send %lu (ms)\n",
+                  (unsigned long)(diag_radio_us[DIAG_R_CALIB] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_LOOP] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_IRQ] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_RSSI] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_RXMODE] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_OUTBOUND] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_AGC] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_INBOUND] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_RECV] / 1000),
+                  (unsigned long)(diag_radio_us[DIAG_R_SEND] / 1000));
   }
 
   diag_window_passes++;
