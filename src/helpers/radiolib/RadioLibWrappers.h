@@ -22,7 +22,6 @@ protected:
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
 
-  void idle();
   void startRecv();
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
@@ -32,6 +31,7 @@ public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board) : _radio(&radio), _board(&board), _preamble_sf(0) { n_recv = n_sent = 0; }
 
   void begin() override;
+  void idle();   // standby; the next recvRaw() restarts Rx. Call after a runtime setParams()
   virtual void powerOff() { _radio->sleep(); }
   int recvRaw(uint8_t* bytes, int sz) override;
   uint32_t getEstAirtimeFor(int len_bytes) override;
