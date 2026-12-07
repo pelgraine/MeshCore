@@ -1,0 +1,73 @@
+name: Build T-Beam 1W2 Firmwares (delete-me)
+
+# Builds every PlatformIO env whose name starts with "LilyGo_TBeam_1W2_", from the
+# delete-me branch, and uploads the plain and merged .bin files for each one as a
+# workflow artifact.
+# Manual only: Actions tab > Build T-Beam 1W2 Firmwares (delete-me) > Run workflow.
+# Whichever branch it is started from, it always builds the delete-me branch.
+
+on:
+  workflow_dispatch:
+
+jobs:
+
+  generate-build-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.get-build-targets.outputs.targets }}
+    steps:
+
+      - name: Clone Repo (delete-me branch)
+        uses: actions/checkout@v6
+        with:
+          ref: delete-me
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Get Build Targets
+        id: get-build-targets
+        run: |
+          # every env name starting with "LilyGo_TBeam_1W2_"
+          TARGET_LIST=$(/usr/bin/env bash build.sh list | grep '^LilyGo_TBeam_1W2_' || true)
+
+          # convert targets separated by new line into a json array string
+          JSON_ARRAY=$(echo "$TARGET_LIST" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+
+          echo "targets=$JSON_ARRAY" >> $GITHUB_OUTPUT
+
+  build:
+    needs: generate-build-matrix
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJson(needs.generate-build-matrix.outputs.targets) }}
+      fail-fast: false # don't cancel the other builds if one fails
+    steps:
+
+      - name: Clone Repo (delete-me branch)
+        uses: actions/checkout@v6
+        with:
+          ref: delete-me
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      # LilyGo_TBeam_1W2_companion_radio_ble_diag needs RadioLib downloaded before it
+      # builds (see variants/lilygo_tbeam_1w2/patch_radiolib_findchip.py)
+      - name: Download Libraries
+        run: pio pkg install -e ${{ matrix.target }}
+
+      # build.sh builds the env, runs the 'mergebin' target, and copies
+      # firmware.bin and firmware-merged.bin into ./out
+      - name: Build Firmware
+        env:
+          FIRMWARE_VERSION: delete-me
+        run: /usr/bin/env bash build.sh build-firmware ${{ matrix.target }}
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: "${{ matrix.target }}"
+          path: out
+          if-no-files-found: error
