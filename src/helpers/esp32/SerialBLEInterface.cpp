@@ -152,6 +152,9 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
   if (cmpl.success) {
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Success");
     deviceConnected = true;
+#ifdef BLE_GARMIN
+    memcpy(_remote_bda, cmpl.bd_addr, 6);   // kept for onMtuChanged()
+#endif
 
     // Ported from Meck: ask the peer for a faster link so contact sync is
     // quicker. The peer address comes from the event itself (a bonded peer can
@@ -218,10 +221,30 @@ void SerialBLEInterface::onConnect(BLEServer* pServer) {
 void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t *param) {
   BLE_DEBUG_PRINTLN("onConnect(), conn_id=%d, mtu=%d", param->connect.conn_id, pServer->getPeerMTU(param->connect.conn_id));
   last_conn_id = param->connect.conn_id;
+#ifdef BLE_GARMIN
+  memcpy(_remote_bda, param->connect.remote_bda, 6);   // kept for onMtuChanged()
+#endif
 }
 
 void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) {
   BLE_DEBUG_PRINTLN("onMtuChanged(), mtu=%d", pServer->getPeerMTU(param->mtu.conn_id));
+#if defined(BLE_GARMIN) && (defined(CONFIG_BT_BLE_42_FEATURES_SUPPORTED) || !defined(CONFIG_BT_BLE_50_FEATURES_SUPPORTED))
+  // Ported from Meck (4b9ba3a, 2026-10-26). The relaxed interval requested at
+  // authentication suits the watch, which never raises its MTU above 23. A peer
+  // that negotiates a larger MTU is a phone about to sync contacts; at 100-200 ms
+  // the notify buffer overflows and contact frames are dropped, so give phones
+  // the same fast interval as the standard BLE build.
+  if (pServer->getPeerMTU(param->mtu.conn_id) > SPLIT_MAX_MTU) {
+    esp_ble_conn_update_params_t conn_params;
+    memcpy(conn_params.bda, _remote_bda, 6);
+    conn_params.min_int = 12;   // 15ms   (12 x 1.25ms)
+    conn_params.max_int = 16;   // 20ms   (16 x 1.25ms)
+    conn_params.latency = 0;    // no skipped intervals
+    conn_params.timeout = 400;  // 4 seconds supervision timeout
+    esp_ble_gap_update_conn_params(&conn_params);
+    BLE_DEBUG_PRINTLN(" - Large-MTU peer: requested fast connection interval (15-20ms)");
+  }
+#endif
 }
 
 void SerialBLEInterface::onDisconnect(BLEServer* pServer) {

@@ -29,6 +29,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   uint16_t _tx_off;                  // bytes of send_queue[0] already sent as slices (0 = none yet)
   uint8_t  _rx_buf[MAX_FRAME_SIZE];  // reassembly buffer for sliced writes
   int      _rx_len;                  // bytes collected so far (-1 = not mid-frame)
+  uint8_t  _remote_bda[6];           // peer address, for the phone interval request in onMtuChanged()
 #endif
   bool deviceConnected;
   bool oldDeviceConnected;
@@ -76,6 +77,7 @@ public:
 #ifdef BLE_GARMIN
     pSensorService = NULL;
     _tx_off = 0; _rx_len = -1;
+    memset(_remote_bda, 0, sizeof(_remote_bda));
 #endif
     deviceConnected = false;
     oldDeviceConnected = false;
