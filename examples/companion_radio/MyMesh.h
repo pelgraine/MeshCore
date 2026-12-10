@@ -326,6 +326,9 @@ private:
   };
   SentMsgTrack _sent_track[SENT_TRACK_SIZE];
   int _sent_track_idx;  // next slot in circular buffer
+  // The last app to start was the watch: channel messages are queued with
+  // their hop list (RESP_CODE_WATCH_CHANNEL_MSG). Set by each CMD_APP_START.
+  bool _garmin_watch;
 #endif
 };
 

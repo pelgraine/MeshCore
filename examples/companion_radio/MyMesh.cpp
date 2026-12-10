@@ -120,6 +120,11 @@ static uint32_t diag_sync_start_ms = 0;
 #define RESP_CODE_WATCH_FAV           0x66  // [n][count] then, if n < count: [type][last_advert:4][pubkey:32][name]
 #define RESP_CODE_WATCH_RESOLVE       0x67  // [plen][prefix][name] (no name = not found)
 #define RESP_CODE_WATCH_SENT_TRACK    0x62  // [n][active][fingerprint*12][repeats][bph][count][hash*bph*count][snr*count]
+// Channel message for the watch: the V3 frame plus the hop list before the text.
+// [snr*4][0][0][channel_idx][path_len (encoded, as V3)][txt_type][timestamp:4][path bytes][text]
+// Used while the watch ("MeckWatch" in APP_START) is the client; turned back into a
+// standard frame for any other client in CMD_SYNC_NEXT_MESSAGE.
+#define RESP_CODE_WATCH_CHANNEL_MSG   0x6A
 #endif
 
 #define MAX_CHANNEL_DATA_LENGTH       (MAX_FRAME_SIZE - 9)
@@ -236,6 +241,9 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
 }
 
 bool MyMesh::Frame::isChannelMsg() const {
+#ifdef BLE_GARMIN
+  if (buf[0] == RESP_CODE_WATCH_CHANNEL_MSG) return true;
+#endif
   return buf[0] == RESP_CODE_CHANNEL_MSG_RECV || buf[0] == RESP_CODE_CHANNEL_MSG_RECV_V3 ||
          buf[0] == RESP_CODE_CHANNEL_DATA_RECV;
 }
@@ -243,6 +251,9 @@ bool MyMesh::Frame::isChannelMsg() const {
 #ifdef OFFLINE_QUEUE_FLASH
 
 static bool isChannelMsgCode(uint8_t code) {
+#ifdef BLE_GARMIN
+  if (code == RESP_CODE_WATCH_CHANNEL_MSG) return true;
+#endif
   return code == RESP_CODE_CHANNEL_MSG_RECV || code == RESP_CODE_CHANNEL_MSG_RECV_V3 ||
          code == RESP_CODE_CHANNEL_DATA_RECV;
 }
@@ -717,6 +728,15 @@ void MyMesh::onSignedMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uin
 void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t timestamp,
                                   const char *text) {
   int i = 0;
+#ifdef BLE_GARMIN
+  bool watch_frame = _garmin_watch;
+  if (watch_frame) {
+    out_frame[i++] = RESP_CODE_WATCH_CHANNEL_MSG;  // V3 layout, hop list added below
+    out_frame[i++] = (int8_t)(pkt->getSNR() * 4);
+    out_frame[i++] = 0; // reserved1
+    out_frame[i++] = 0; // reserved2
+  } else
+#endif
   if (app_target_ver >= 3) {
     out_frame[i++] = RESP_CODE_CHANNEL_MSG_RECV_V3;
     out_frame[i++] = (int8_t)(pkt->getSNR() * 4);
@@ -733,6 +753,13 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
   out_frame[i++] = TXT_TYPE_PLAIN;
   memcpy(&out_frame[i], &timestamp, 4);
   i += 4;
+#ifdef BLE_GARMIN
+  if (watch_frame && path_len != 0xFF) {
+    int plen = pkt->getPathByteLen();   // the hop list: one hash per repeater, path_len says the size
+    memcpy(&out_frame[i], pkt->path, plen);
+    i += plen;
+  }
+#endif
   int tlen = strlen(text); // TODO: UTF-8 ??
   if (i + tlen > MAX_FRAME_SIZE) {
     tlen = MAX_FRAME_SIZE - i;
@@ -1078,6 +1105,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
 #ifdef BLE_GARMIN
   memset(_sent_track, 0, sizeof(_sent_track));
   _sent_track_idx = 0;
+  _garmin_watch = false;
 #endif
 
   // defaults
@@ -1261,6 +1289,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     char *app_name = (char *)&cmd_frame[8];
     cmd_frame[len] = 0; // make app_name null terminated
     MESH_DEBUG_PRINTLN("App %s connected", app_name);
+#ifdef BLE_GARMIN
+    _garmin_watch = (strcmp(app_name, "MeckWatch") == 0);   // the Meck-Garmin watch app's name
+#endif
 
     _iter_started = false; // stop any left-over ContactsIterator
     int i = 0;
@@ -1609,6 +1640,35 @@ void MyMesh::handleCmdFrame(size_t len) {
     _serial->setFastMode(true);  // reset fast-mode cooldown — stay fast until message queue is drained
     int out_len;
     if ((out_len = getFromOfflineQueue(out_frame)) > 0) {
+#ifdef BLE_GARMIN
+      if (!_garmin_watch && out_frame[0] == RESP_CODE_WATCH_CHANNEL_MSG && out_len >= 11) {
+        // Queued while the watch was the client: drop the hop list and send this
+        // client the standard frame (V3, or V1 for older apps).
+        uint8_t ch = out_frame[4];
+        uint8_t plen_byte = out_frame[5];
+        uint8_t txt_type = out_frame[6];
+        uint8_t ts[4];
+        memcpy(ts, &out_frame[7], 4);
+        int plen = (plen_byte == 0xFF) ? 0 : (plen_byte & 63) * ((plen_byte >> 6) + 1);
+        int text_off = 11 + plen;
+        if (text_off > out_len) text_off = out_len;
+        int tlen = out_len - text_off;
+        int i = 0;
+        if (app_target_ver >= 3) {
+          out_frame[i++] = RESP_CODE_CHANNEL_MSG_RECV_V3;
+          i += 3;   // snr and the two reserved bytes stay where they are
+        } else {
+          out_frame[i++] = RESP_CODE_CHANNEL_MSG_RECV;
+        }
+        out_frame[i++] = ch;
+        out_frame[i++] = plen_byte;
+        out_frame[i++] = txt_type;
+        memcpy(&out_frame[i], ts, 4);
+        i += 4;
+        memmove(&out_frame[i], &out_frame[text_off], tlen);
+        out_len = i + tlen;
+      }
+#endif
       _serial->writeFrame(out_frame, out_len);
       if (_listener) _listener->onQueueSizeChanged(offline_queue_len);
     } else {
