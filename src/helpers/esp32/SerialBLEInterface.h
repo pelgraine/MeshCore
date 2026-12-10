@@ -30,6 +30,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   uint8_t  _rx_buf[MAX_FRAME_SIZE];  // reassembly buffer for sliced writes
   int      _rx_len;                  // bytes collected so far (-1 = not mid-frame)
   uint8_t  _remote_bda[6];           // peer address, for the phone interval request in onMtuChanged()
+  uint16_t _peer_mtu;                // MTU this peer negotiated (23 until it raises it; phones do, the watch doesn't)
 #endif
   bool deviceConnected;
   bool oldDeviceConnected;
@@ -78,6 +79,7 @@ public:
     pSensorService = NULL;
     _tx_off = 0; _rx_len = -1;
     memset(_remote_bda, 0, sizeof(_remote_bda));
+    _peer_mtu = 23;
 #endif
     deviceConnected = false;
     oldDeviceConnected = false;

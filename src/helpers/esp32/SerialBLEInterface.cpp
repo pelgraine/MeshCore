@@ -168,6 +168,17 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
     esp_ble_conn_update_params_t conn_params;
     memcpy(conn_params.bda, cmpl.bd_addr, 6);
   #ifdef BLE_GARMIN
+    if (_peer_mtu > SPLIT_MAX_MTU) {
+      // A phone that raised its MTU before pairing finished (seen on 10 Dec 2026:
+      // onMtuChanged's fast request came first and the relaxed one below then
+      // replaced it, so contact sync ran at the watch's pace). Keep it fast.
+      conn_params.min_int = 12;   // 15ms   (12 x 1.25ms)
+      conn_params.max_int = 16;   // 20ms   (16 x 1.25ms)
+      conn_params.latency = 0;    // no skipped intervals
+      conn_params.timeout = 400;  // 4 seconds supervision timeout
+      esp_ble_gap_update_conn_params(&conn_params);
+      BLE_DEBUG_PRINTLN(" - Large-MTU peer: requested fast connection interval (15-20ms)");
+    } else {
     // Watch link: a message every few minutes does not need a 15 ms interval,
     // and a fast interval keeps the watch radio (and this stack) busy all day.
     conn_params.min_int = 80;   // 100ms  (80 x 1.25ms)
@@ -176,6 +187,7 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
     conn_params.timeout = 600;  // 6 seconds supervision timeout
     esp_ble_gap_update_conn_params(&conn_params);
     BLE_DEBUG_PRINTLN(" - Requested relaxed connection interval (100-200ms)");
+    }
   #else
     conn_params.min_int = 12;   // 15ms   (12 x 1.25ms)
     conn_params.max_int = 16;   // 20ms   (16 x 1.25ms)
@@ -223,11 +235,15 @@ void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t 
   last_conn_id = param->connect.conn_id;
 #ifdef BLE_GARMIN
   memcpy(_remote_bda, param->connect.remote_bda, 6);   // kept for onMtuChanged()
+  _peer_mtu = 23;                                      // new link: default MTU until the peer raises it
 #endif
 }
 
 void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) {
   BLE_DEBUG_PRINTLN("onMtuChanged(), mtu=%d", pServer->getPeerMTU(param->mtu.conn_id));
+#ifdef BLE_GARMIN
+  _peer_mtu = pServer->getPeerMTU(param->mtu.conn_id);   // read again when pairing finishes
+#endif
 #if defined(BLE_GARMIN) && (defined(CONFIG_BT_BLE_42_FEATURES_SUPPORTED) || !defined(CONFIG_BT_BLE_50_FEATURES_SUPPORTED))
   // Ported from Meck (4b9ba3a, 2026-10-26). The relaxed interval requested at
   // authentication suits the watch, which never raises its MTU above 23. A peer
@@ -250,6 +266,9 @@ void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param
 void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   BLE_DEBUG_PRINTLN("onDisconnect()");
   deviceConnected = false;
+#ifdef BLE_GARMIN
+  _peer_mtu = 23;
+#endif
   if (_isEnabled) {
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
   }

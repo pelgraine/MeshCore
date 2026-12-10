@@ -1087,6 +1087,9 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
     : BaseChatMesh(radio, *new ArduinoMillis(), rng, rtc, *new StaticPoolPacketManager(16), tables),
       _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _listener(NULL), _iter(0) {
   _iter_started = false;
+#ifdef BLE_GARMIN
+  _iter_has_pending = false;
+#endif
   _cli_rescue = false;
   cli_command[0] = 0;
   offline_queue_len = 0;
@@ -1470,6 +1473,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       _iter = startContactsIterator();
       _iter_started = true;
       _most_recent_lastmod = 0;
+#ifdef BLE_GARMIN
+      _iter_has_pending = false;
+#endif
       _serial->setFastMode(true);  // switch to fast BLE interval for bulk contact streaming
 #ifdef DIAG_TIMING
       diag_sync_sent = 0;
@@ -2745,9 +2751,37 @@ void MyMesh::checkSerialInterface() {
     bool done = false;
     int queued = 0;
     while (!done && queued < 8) {   // up to 8 per iteration to avoid starving loop()
+#ifdef BLE_GARMIN
+      // A contact that found the send queue full last time goes first, so none
+      // are skipped (10 Dec 2026 log: about 2 in 5 contacts lost to a full queue).
+      if (_iter_has_pending) {
+        if (writeContactRespFrame(RESP_CODE_CONTACT, _iter_pending) == 0) {
+          if (!_serial->isConnected()) { _iter_started = false; _iter_has_pending = false; }  // app gone
+          break;   // still full: try again next time
+        }
+        _iter_has_pending = false;
+        queued++;
+        if (_iter_pending.lastmod > _most_recent_lastmod) {
+          _most_recent_lastmod = _iter_pending.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
+        }
+        continue;
+      }
+#endif
       if (_iter.hasNext(this, contact)) {
         if (contact.lastmod > _iter_filter_since) { // apply the 'since' filter
+#ifdef BLE_GARMIN
+          if (writeContactRespFrame(RESP_CODE_CONTACT, contact) == 0) {
+            if (_serial->isConnected()) {
+              _iter_pending = contact;   // queue full: keep it and send it first next time
+              _iter_has_pending = true;
+            } else {
+              _iter_started = false;     // app gone: stop; the next app starts the list again
+            }
+            break;
+          }
+#else
           if (writeContactRespFrame(RESP_CODE_CONTACT, contact) == 0) break;  // queue full
+#endif
           queued++;
 #ifdef DIAG_TIMING
           diag_sync_sent++;
@@ -2760,7 +2794,13 @@ void MyMesh::checkSerialInterface() {
         out_frame[0] = RESP_CODE_END_OF_CONTACTS;
         memcpy(&out_frame[1], &_most_recent_lastmod,
                4); // include the most recent lastmod, so app can update their 'since'
+#ifdef BLE_GARMIN
+        if (_serial->writeFrame(out_frame, 5) == 0 && _serial->isConnected()) {
+          break;   // send queue full: the end-of-list frame goes next time (EOF repeats)
+        }
+#else
         _serial->writeFrame(out_frame, 5);
+#endif
         _iter_started = false;
         _serial->setFastMode(false);  // sync done -- dial back to idle BLE interval
         done = true;

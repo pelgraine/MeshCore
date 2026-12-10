@@ -266,6 +266,10 @@ private:
   uint32_t _most_recent_lastmod;
   uint32_t _active_ble_pin;
   bool _iter_started;
+#ifdef BLE_GARMIN
+  ContactInfo _iter_pending;   // contact that found the send queue full; sent first next time
+  bool _iter_has_pending;
+#endif
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
   char cli_command[80];
