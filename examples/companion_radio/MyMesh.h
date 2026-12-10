@@ -305,6 +305,28 @@ private:
 
   #define ADVERT_PATH_TABLE_SIZE   16
   AdvertPath advert_paths[ADVERT_PATH_TABLE_SIZE]; // circular table
+#ifdef BLE_GARMIN
+  // Garmin watch "Heard by": which repeaters re-flooded each recent channel
+  // send, and how well this node heard each. Same table as Meck's, so the
+  // watch reads it with the same command (CMD_WATCH_GET_SENT_TRACK).
+  #define SENT_TRACK_SIZE          4
+  #define SENT_FINGERPRINT_SIZE    12
+  #define SENT_TRACK_EXPIRY_MS     600000  // keep heard-by viewable for 10 minutes
+  #define SENT_ECHO_MAX            8       // distinct "heard by" repeaters stored per send
+  struct SentMsgTrack {
+    uint8_t fingerprint[SENT_FINGERPRINT_SIZE];
+    uint8_t repeat_count;
+    unsigned long sent_millis;
+    bool active;
+    // Captured from the first hop of each echo packet in filterRecvFloodPacket.
+    uint8_t echo_bph;                       // bytes-per-hop of stored hashes (1 or 2)
+    uint8_t echo_count;                     // distinct repeaters recorded (<= SENT_ECHO_MAX)
+    uint8_t echo_hash[SENT_ECHO_MAX * 2];   // first-hop hash of each source
+    int8_t  echo_snr[SENT_ECHO_MAX];        // SNR (quarter-dB) heard from each source
+  };
+  SentMsgTrack _sent_track[SENT_TRACK_SIZE];
+  int _sent_track_idx;  // next slot in circular buffer
+#endif
 };
 
 extern MyMesh the_mesh;

@@ -116,8 +116,10 @@ static uint32_t diag_sync_start_ms = 0;
 // layouts as Meck's MECK_WATCH_EXT commands, so the watch uses one code path.
 #define CMD_WATCH_GET_FAV             0x76  // [n] -> RESP_CODE_WATCH_FAV (n-th favourite contact)
 #define CMD_WATCH_RESOLVE             0x77  // [plen][pubkey prefix] -> RESP_CODE_WATCH_RESOLVE
+#define CMD_WATCH_GET_SENT_TRACK      0x72  // [n: 0 = most recent] -> RESP_CODE_WATCH_SENT_TRACK ("Heard by")
 #define RESP_CODE_WATCH_FAV           0x66  // [n][count] then, if n < count: [type][last_advert:4][pubkey:32][name]
 #define RESP_CODE_WATCH_RESOLVE       0x67  // [plen][prefix][name] (no name = not found)
+#define RESP_CODE_WATCH_SENT_TRACK    0x62  // [n][active][fingerprint*12][repeats][bph][count][hash*bph*count][snr*count]
 #endif
 
 #define MAX_CHANNEL_DATA_LENGTH       (MAX_FRAME_SIZE - 9)
@@ -581,6 +583,48 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
 bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   // REVISIT: try to determine which Region (from transport_codes[1]) that Sender is indicating for replies/responses
   //    if unknown, fallback to finding Region from transport_codes[0], the 'scope' used by Sender
+#ifdef BLE_GARMIN
+  // Garmin watch "Heard by" (as Meck): is this flood a repeat of a channel
+  // message we recently sent?
+  if (packet->payload_len >= SENT_FINGERPRINT_SIZE) {
+    unsigned long now = millis();
+    for (int i = 0; i < SENT_TRACK_SIZE; i++) {
+      SentMsgTrack* t = &_sent_track[i];
+      if (!t->active) continue;
+
+      // Expire old entries
+      if ((now - t->sent_millis) > SENT_TRACK_EXPIRY_MS) {
+        t->active = false;
+        continue;
+      }
+
+      // Compare payload fingerprint
+      if (memcmp(packet->payload, t->fingerprint, SENT_FINGERPRINT_SIZE) == 0) {
+        t->repeat_count++;
+        MESH_DEBUG_PRINTLN("SentTrack: heard repeat #%d (SNR=%.1f)", t->repeat_count, packet->getSNR());
+
+        // Record only the FIRST hop of each echo: the repeater that heard our
+        // transmission directly and re-flooded it. Later hops are downstream
+        // relays we did not hear directly. Each direct repeater is listed once.
+        uint8_t hops = packet->path_len & 63;
+        uint8_t bph  = (packet->path_len >> 6) + 1;
+        if (hops > 0 && bph >= 1 && bph <= 2) {
+          bool seen = false;
+          for (int e = 0; e < t->echo_count; e++) {
+            if (memcmp(&t->echo_hash[e * bph], packet->path, bph) == 0) { seen = true; break; }
+          }
+          if (!seen && t->echo_count < SENT_ECHO_MAX) {
+            t->echo_bph = bph;
+            memcpy(&t->echo_hash[t->echo_count * bph], packet->path, bph);
+            t->echo_snr[t->echo_count] = packet->_snr;
+            t->echo_count++;
+          }
+        }
+        break;  // found match, no need to check other entries
+      }
+    }
+  }
+#endif
   return false;
 }
 
@@ -612,6 +656,21 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
   }
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
+#ifdef BLE_GARMIN
+  // Garmin watch "Heard by" (as Meck): keep this send's fingerprint so its
+  // echoes can be recognised in filterRecvFloodPacket.
+  if (pkt->payload_len >= SENT_FINGERPRINT_SIZE) {
+    SentMsgTrack* t = &_sent_track[_sent_track_idx];
+    memcpy(t->fingerprint, pkt->payload, SENT_FINGERPRINT_SIZE);
+    t->repeat_count = 0;
+    t->echo_count = 0;
+    t->echo_bph = 0;
+    t->sent_millis = millis();
+    t->active = true;
+    _sent_track_idx = (_sent_track_idx + 1) % SENT_TRACK_SIZE;
+    MESH_DEBUG_PRINTLN("SentTrack: captured fingerprint for channel msg");
+  }
+#endif
   // TODO: have per-channel send_scope
   if (send_unscoped) {
     sendFlood(pkt, delay_millis, _prefs.path_hash_mode + 1);  // app has explicitly requested un-scoped
@@ -1016,6 +1075,10 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
+#ifdef BLE_GARMIN
+  memset(_sent_track, 0, sizeof(_sent_track));
+  _sent_track_idx = 0;
+#endif
 
   // defaults
   _prefs.airtime_factor = 1.0;
@@ -2248,6 +2311,33 @@ void MyMesh::handleCmdFrame(size_t len) {
       }
       _serial->writeFrame(out_frame, i);
     }
+  } else if (cmd_frame[0] == CMD_WATCH_GET_SENT_TRACK && len >= 2) {
+    // "Heard by" for a recent channel send, as Meck's CMD_MECK_GET_SENT_TRACK
+    uint8_t n = cmd_frame[1];
+    int i = 0;
+    out_frame[i++] = RESP_CODE_WATCH_SENT_TRACK;
+    out_frame[i++] = n;
+    if (n >= SENT_TRACK_SIZE) {
+      out_frame[i++] = 0;   // no such slot
+    } else {
+      // n = 0 is the most recent send, n = 1 the one before, and so on
+      const SentMsgTrack* t = &_sent_track[(_sent_track_idx - 1 - n + 2 * SENT_TRACK_SIZE) % SENT_TRACK_SIZE];
+      bool live = t->active && (millis() - t->sent_millis) <= SENT_TRACK_EXPIRY_MS;
+      out_frame[i++] = live ? 1 : 0;
+      if (live) {
+        memcpy(&out_frame[i], t->fingerprint, SENT_FINGERPRINT_SIZE);
+        i += SENT_FINGERPRINT_SIZE;
+        out_frame[i++] = t->repeat_count;
+        out_frame[i++] = t->echo_bph;
+        out_frame[i++] = t->echo_count;
+        int hlen = t->echo_bph * t->echo_count;
+        memcpy(&out_frame[i], t->echo_hash, hlen);
+        i += hlen;
+        memcpy(&out_frame[i], t->echo_snr, t->echo_count);
+        i += t->echo_count;
+      }
+    }
+    _serial->writeFrame(out_frame, i);
 #endif
   } else {
     writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
