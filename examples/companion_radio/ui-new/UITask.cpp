@@ -6,68 +6,68 @@
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
 #endif
-
+ 
 #ifndef AUTO_OFF_MILLIS
   #define AUTO_OFF_MILLIS     15000   // 15 seconds
 #endif
 #define BOOT_SCREEN_MILLIS   3000   // 3 seconds
-
+ 
 #ifdef PIN_STATUS_LED
 #define LED_ON_MILLIS     20
 #define LED_ON_MSG_MILLIS 200
 #define LED_CYCLE_MILLIS  4000
 #endif
-
+ 
 #define LONG_PRESS_MILLIS   1200
-
+ 
 // Used both for recent adverts and discovered nodes
 #ifndef UI_RECENT_LIST_SIZE
   #define UI_RECENT_LIST_SIZE 4
 #endif
-
+ 
 #if UI_HAS_JOYSTICK || UI_HAS_ROTARY_INPUT
   #define PRESS_LABEL "press Enter"
 #else
   #define PRESS_LABEL "long press"
 #endif
-
+ 
 #include "icons.h"
-
+ 
 #if defined(ESP32) && defined(SD_SETTINGS_BACKUP)
   // In examples/companion_radio/main.cpp: 1 = saved, 0 = no SD card, -1 = failed
   extern int sdSettingsBackupNow();
 #endif
-
+ 
 #ifdef MORSE_COMPOSE_ENABLED
   #include "MorseScreen.h"
 #endif
-
+ 
 class SplashScreen : public UIScreen {
   UITask* _task;
   unsigned long dismiss_after;
   char _version_info[12];
-
+ 
 public:
   SplashScreen(UITask* task) : _task(task) {
     // strip off dash and commit hash by changing dash to null terminator
     // e.g: v1.2.3-abcdef -> v1.2.3
     const char *ver = FIRMWARE_VERSION;
     const char *dash = strchr(ver, '-');
-
+ 
     int len = dash ? dash - ver : strlen(ver);
     if (len >= sizeof(_version_info)) len = sizeof(_version_info) - 1;
     memcpy(_version_info, ver, len);
     _version_info[len] = 0;
-
+ 
     dismiss_after = millis() + BOOT_SCREEN_MILLIS;
   }
-
+ 
   int render(DisplayDriver& display) override {
     // meshcore logo
     display.setColor(UIColor::corp_blue);
     int logoWidth = 128;
     display.drawXbm((display.width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
-
+ 
     // meshcore website
     const char* website = "https://meshcore.io";
     display.setColor(UIColor::primary_txt);
@@ -75,26 +75,26 @@ public:
     uint16_t websiteWidth = display.getTextWidth(website);
     display.setCursor((display.width() - websiteWidth) / 2, 22);
     display.print(website);
-
+ 
     // version info
     display.setColor(UIColor::primary_txt);
     display.setTextSize(1);
     display.drawTextCentered(display.width()/2, 35, _version_info);
-
+ 
     display.setColor(UIColor::secondary_txt);
     display.setTextSize(1);
     display.drawTextCentered(display.width()/2, 48, FIRMWARE_BUILD_DATE);
-
+ 
     return 1000;
   }
-
+ 
   void poll() override {
     if (millis() >= dismiss_after) {
       _task->gotoHomeScreen();
     }
   }
 };
-
+ 
 class HomeScreen : public UIScreen {
   enum HomePage {
     FIRST,
@@ -119,7 +119,7 @@ class HomeScreen : public UIScreen {
 #endif
     Count    // keep as last
   };
-
+ 
   UITask* _task;
   mesh::RTCClock* _rtc;
   SensorManager* _sensors;
@@ -147,7 +147,7 @@ class HomeScreen : public UIScreen {
   uint32_t discovery_req_time = 0;
   bool discovery_disp_names = true; // by default desplay names if available (removes SNR_O)
 #endif
-
+ 
   static int calcBatteryPercentage(uint16_t batteryMilliVolts) {
 #if defined(BATT_CURVE_LIPO_4V2)
     // Standard 4.2V LiPo open-circuit voltage curve
@@ -192,34 +192,34 @@ class HomeScreen : public UIScreen {
     return pct;
 #endif
   }
-
+ 
   void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
     int batteryPercentage = calcBatteryPercentage(batteryMilliVolts);
-
+ 
     // battery icon
     int iconWidth = 24;
     int iconHeight = 10;
     int iconX = display.width() - iconWidth - 5; // Position the icon near the top-right corner
     int iconY = 0;
     display.setColor(UIColor::title_txt);
-
+ 
     // battery outline
     display.drawRect(iconX, iconY, iconWidth, iconHeight);
-
+ 
     // battery "cap"
     display.fillRect(iconX + iconWidth, iconY + (iconHeight / 4), 3, iconHeight / 2);
-
+ 
     // fill the battery based on the percentage
     int fillWidth = (batteryPercentage * (iconWidth - 4)) / 100;
     display.fillRect(iconX + 2, iconY + 2, fillWidth, iconHeight - 4);
-
+ 
 #ifdef HELTEC_MESH_POCKET
     // percentage label to the left of the icon (Mesh Pocket only)
     char pct_str[5];
     snprintf(pct_str, sizeof(pct_str), "%d%%", batteryPercentage);
     display.drawTextRightAlign(iconX - 3, iconY, pct_str);
     int pctLeftEdge = iconX - 3 - display.getTextWidth(pct_str);
-
+ 
     // while charging, show a bolt (or a plug once full) just left of the percentage
     // label, keeping the fill bar itself clean and uninterrupted
     bool charging = board.isExternalPowered();
@@ -231,7 +231,7 @@ class HomeScreen : public UIScreen {
       display.setColor(UIColor::title_txt);
       display.drawXbm(pctLeftEdge - 9, iconY + 1, symbol, 8, 8);
     }
-
+ 
     // show muted icon if buzzer is muted (shifted further left when the charging
     // icon already occupies the slot immediately left of the percentage label)
 #ifdef PIN_BUZZER
@@ -242,13 +242,13 @@ class HomeScreen : public UIScreen {
 #endif
 #endif // HELTEC_MESH_POCKET
   }
-
+ 
   CayenneLPP sensors_lpp;
   int sensors_nb = 0;
   bool sensors_scroll = false;
   int sensors_scroll_offset = 0;
   int next_sensors_refresh = 0;
-
+ 
   void refresh_sensors() {
     if (millis() > next_sensors_refresh) {
       sensors_lpp.reset();
@@ -269,7 +269,7 @@ class HomeScreen : public UIScreen {
 #endif
     }
   }
-
+ 
 public:
   HomeScreen(UITask* task, mesh::RTCClock* rtc, SensorManager* sensors, NodePrefs* node_prefs)
      : _task(task), _rtc(rtc), _sensors(sensors), _node_prefs(node_prefs), _page(0),
@@ -281,7 +281,7 @@ public:
        _display_blanked(false), _just_blanked(false), _batt_render_count(0),
 #endif
        _normal_render_count(0), sensors_lpp(200) {  }
-
+ 
 #if UI_DISCOVER_SCREEN
   bool sendDiscoverRequest() {
     uint8_t cmd_bytes[6];
@@ -298,7 +298,7 @@ public:
     }
     return false;
   }
-
+ 
   void handleDiscoverResponse(const mesh::Packet* packet) {
     if (disc_nodes_count < DISCOVERED_NODES_TABLE_SIZE && memcmp(&packet->payload[2], &disc_node_req_tag, 4) == 0) {
       auto d = &discovered[disc_nodes_count++];
@@ -315,7 +315,7 @@ public:
     }
   }
 #endif
-
+ 
   void poll() override {
     if (_shutdown_init && !_task->isButtonPressed()) {  // must wait for USR button to be released
       _task->shutdown();
@@ -329,7 +329,7 @@ public:
     }
 #endif
   }
-
+ 
   int render(DisplayDriver& display) override {
 #ifdef HELTEC_MESH_POCKET
     if (_display_blanked) {
@@ -348,11 +348,11 @@ public:
       int pct = calcBatteryPercentage(_task->getBattMilliVolts());
       char pct_str[6];
       snprintf(pct_str, sizeof(pct_str), "%d%%", pct);
-
+ 
       display.setColor(UIColor::primary_txt);
       display.setTextSize(3);
       display.drawTextCentered(display.width() / 2, 22, pct_str);
-
+ 
       // battery bar
       int barW = 80;
       int barH = 8;
@@ -360,7 +360,7 @@ public:
       int barY = 38;
       display.drawRect(barX, barY, barW, barH);
       display.fillRect(barX + 1, barY + 1, (pct * (barW - 2)) / 100, barH - 2);
-
+ 
       return 60000;  // refresh rarely while blanked
     }
 #endif // HELTEC_MESH_POCKET
@@ -380,10 +380,10 @@ public:
     display.translateUTF8ToBlocks(filtered_name, _node_prefs->node_name, sizeof(filtered_name));
     display.setCursor(0, 2);
     display.print(filtered_name);
-
+ 
     // battery voltage
     renderBatteryIndicator(display, _task->getBattMilliVolts());
-
+ 
     // curr page indicator
     if (UIColor::title_bkg == UIColor::window_bkg) {
       display.setColor(UIColor::title_txt);
@@ -399,7 +399,7 @@ public:
         display.fillRect(x, y, 2, 2);
       }
     }
-
+ 
     if (_page == HomePage::FIRST) {
       display.setColor(UIColor::primary_txt);
       display.setTextSize(2);
@@ -461,10 +461,10 @@ public:
         } else {
           sprintf(tmp, "%dh", secs / (60*60));
         }
-
+ 
         int timestamp_width = display.getTextWidth(tmp);
         int max_name_width = display.width() - timestamp_width - 1;
-
+ 
         char filtered_recent_name[sizeof(a->name)];
         display.translateUTF8ToBlocks(filtered_recent_name, a->name, sizeof(filtered_recent_name));
         display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
@@ -478,11 +478,11 @@ public:
       display.setCursor(0, 20);
       sprintf(tmp, "FQ: %06.3f   SF: %d", _node_prefs->freq, _node_prefs->sf);
       display.print(tmp);
-
+ 
       display.setCursor(0, 31);
       sprintf(tmp, "BW: %03.2f     CR: %d", _node_prefs->bw, _node_prefs->cr);
       display.print(tmp);
-
+ 
       // tx power,  noise floor
       display.setCursor(0, 42);
       sprintf(tmp, "TX: %ddBm", _node_prefs->tx_power_dbm);
@@ -495,6 +495,20 @@ public:
       display.drawXbm((display.width() - 32) / 2, 18,
           _task->isBluetoothEnabled() ? bluetooth_on : bluetooth_off,
           32, 32);
+#ifdef BLE_OFF_AT_BOOT
+      // PIN to the right of the icon, under the same rule as the first page:
+      // Bluetooth switched on and no app connected
+      if (!_task->hasConnection() && _task->isBluetoothEnabled() && the_mesh.getBLEPin() != 0) {
+        int px = (display.width() + 32) / 2 + 4;   // just right of the 32-pixel-wide icon
+        display.setColor(UIColor::warning_txt);
+        display.setTextSize(1);
+        display.setCursor(px, 26);
+        display.print("Pin:");
+        sprintf(tmp, "%d", the_mesh.getBLEPin());
+        display.setCursor(px, 36);
+        display.print(tmp);
+      }
+#endif
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
       display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
@@ -558,20 +572,20 @@ public:
       char buf[30];
       char name[30];
       LPPReader r(sensors_lpp.getBuffer(), sensors_lpp.getSize());
-
+ 
       for (int i = 0; i < sensors_scroll_offset; i++) {
         uint8_t channel, type;
         r.readHeader(channel, type);
         r.skipData(type);
       }
-
+ 
       for (int i = 0; i < (sensors_scroll?UI_RECENT_LIST_SIZE:sensors_nb); i++) {
         uint8_t channel, type;
         if (!r.readHeader(channel, type)) { // reached end, reset
           r.reset();
           r.readHeader(channel, type);
         }
-
+ 
         display.setCursor(0, y);
         float v;
         switch (type) {
@@ -698,7 +712,7 @@ public:
     }
     return 5000;   // next render after 5000 ms
   }
-
+ 
   bool handleInput(char c) override {
 #ifdef HELTEC_MESH_POCKET
     if (_display_blanked) {
@@ -791,15 +805,15 @@ public:
     return false;
   }
 };
-
+ 
 #ifndef UI_MSG_PREVIEW_SIZE
   #define UI_MSG_PREVIEW_SIZE 78
 #endif
-
+ 
 class MsgPreviewScreen : public UIScreen {
   UITask* _task;
   mesh::RTCClock* _rtc;
-
+ 
   struct MsgEntry {
     uint32_t timestamp;
     char origin[62];
@@ -809,14 +823,14 @@ class MsgPreviewScreen : public UIScreen {
   int num_unread;
   int head = MAX_UNREAD_MSGS - 1; // index of latest unread message
   MsgEntry unread[MAX_UNREAD_MSGS];
-
+ 
 public:
   MsgPreviewScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { num_unread = 0; }
-
+ 
   void addPreview(uint8_t path_count, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
-
+ 
     auto p = &unread[head];
     p->timestamp = _rtc->getCurrentTime();
     if (path_count == 0xFF) {
@@ -826,7 +840,7 @@ public:
     }
     StrHelper::strncpy(p->msg, msg, sizeof(p->msg));
   }
-
+ 
   int render(DisplayDriver& display) override {
     char tmp[16];
     display.setCursor(0, 0);
@@ -834,9 +848,9 @@ public:
     display.setColor(UIColor::corp_blue);
     sprintf(tmp, "Unread: %d", num_unread);
     display.print(tmp);
-
+ 
     auto p = &unread[head];
-
+ 
     int secs = _rtc->getCurrentTime() - p->timestamp;
     if (secs < 60) {
       sprintf(tmp, "%ds", secs);
@@ -847,28 +861,28 @@ public:
     }
     display.setCursor(display.width() - display.getTextWidth(tmp) - 2, 0);
     display.print(tmp);
-
+ 
     display.drawRect(0, 11, display.width(), 1);  // horiz line
-
+ 
     display.setCursor(0, 14);
     display.setColor(UIColor::secondary_txt);
     char filtered_origin[sizeof(p->origin)];
     display.translateUTF8ToBlocks(filtered_origin, p->origin, sizeof(filtered_origin));
     display.print(filtered_origin);
-
+ 
     display.setCursor(0, 25);
     display.setColor(UIColor::primary_txt);
     char filtered_msg[sizeof(p->msg)];
     display.translateUTF8ToBlocks(filtered_msg, p->msg, sizeof(filtered_msg));
     display.printWordWrap(filtered_msg, display.width());
-
+ 
 #if AUTO_OFF_MILLIS==0 // probably e-ink
     return 10000; // 10 s
 #else
     return 1000;  // next render after 1000 ms
 #endif
   }
-
+ 
   bool handleInput(char c) override {
     if (c == KEY_NEXT || c == KEY_RIGHT) {
       head = (head + MAX_UNREAD_MSGS - 1) % MAX_UNREAD_MSGS;
@@ -886,21 +900,21 @@ public:
     return false;
   }
 };
-
+ 
 void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs) {
   _display = display;
   _sensors = sensors;
   _auto_off = millis() + AUTO_OFF_MILLIS;
-
+ 
 #if defined(PIN_USER_BTN)
   user_btn.begin();
 #endif
 #if defined(PIN_USER_BTN_ANA)
   analog_btn.begin();
 #endif
-
+ 
   _node_prefs = node_prefs;
-
+ 
 #if ENV_INCLUDE_GPS == 1
   // Apply GPS preferences from stored prefs
   if (_sensors != NULL && _node_prefs != NULL) {
@@ -912,24 +926,24 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
     }
   }
 #endif
-
+ 
   if (_display != NULL) {
     _display->turnOn();
   }
-
+ 
 #ifdef PIN_BUZZER
   buzzer.begin();
   buzzer.quiet(_node_prefs->buzzer_quiet);
   buzzer.startup();
 #endif
-
+ 
 #ifdef PIN_VIBRATION
   vibration.begin();
 #endif
-
+ 
   ui_started_at = millis();
   _alert_expiry = 0;
-
+ 
   splash = new SplashScreen(this);
   home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
 #ifndef HELTEC_MESH_POCKET
@@ -941,12 +955,12 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
   setCurrScreen(splash);
 }
-
+ 
 void UITask::showAlert(const char* text, int duration_millis) {
   strcpy(_alert, text);
   _alert_expiry = millis() + duration_millis;
 }
-
+ 
 void UITask::notify(UIEventType t) {
 #if defined(PIN_BUZZER)
 switch(t){
@@ -967,7 +981,7 @@ switch(t){
     break;
 }
 #endif
-
+ 
 #ifdef PIN_VIBRATION
   // Trigger vibration for all UI events except none
   if (t != UIEventType::none) {
@@ -975,11 +989,11 @@ switch(t){
   }
 #endif
 }
-
+ 
 void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) {
   // we only want to show text messages on display, not cli data
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
-
+ 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
 #if !defined(HELTEC_MESH_POCKET) && !defined(UI_NO_MSG_PREVIEW)  // opt-in: no unread-message screen; stay on home
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
@@ -990,14 +1004,14 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 #endif
   setCurrScreen(msg_preview);
 #endif
-
+ 
 #ifdef MORSE_COMPOSE_ENABLED
   // Feed all incoming messages to MorseScreen inbox for display
   if (morse_screen) {
     ((MorseScreen*)morse_screen)->notifyPublicMsg(from.name, text);
   }
 #endif
-
+ 
 #ifndef UI_NO_WAKE_ON_MSG  // opt-in: new messages neither turn the screen on nor keep it on; only the user button does
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
@@ -1009,19 +1023,19 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
     }
   }
 #endif
-
+ 
   if (!hasConnection()) {
     notify(UIEventType::contactMessage);
   }
 }
-
+ 
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
 #ifndef UI_NO_MSG_PREVIEW  // opt-in: no unread-message screen; stay on home
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, channel_details.name, text);
   setCurrScreen(msg_preview);
 #endif
-
+ 
 #ifndef UI_NO_WAKE_ON_MSG  // opt-in: new messages neither turn the screen on nor keep it on; only the user button does
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
@@ -1033,25 +1047,25 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
     }
   }
 #endif
-
+ 
   if (!hasConnection()) {
     notify(UIEventType::channelMessage);
   }
 }
-
+ 
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
   if (msgcount == 0) {
     gotoHomeScreen();
   }
 }
-
+ 
 void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) {
   if (!hasConnection()) {
     notify(UIEventType::newContactMessage);
   }
 }
-
+ 
 void UITask::onControlDataRecv(const mesh::Packet* packet) {
 #if UI_DISCOVER_SCREEN
   if (packet->payload_len >= 14 && (packet->payload[0] & 0xF0) == CTL_TYPE_NODE_DISCOVER_RESP) {
@@ -1059,7 +1073,7 @@ void UITask::onControlDataRecv(const mesh::Packet* packet) {
   }
 #endif
 }
-
+ 
 void UITask::userLedHandler() {
 #ifdef PIN_STATUS_LED
   int cur_time = millis();
@@ -1080,17 +1094,17 @@ void UITask::userLedHandler() {
   }
 #endif
 }
-
+ 
 void UITask::setCurrScreen(UIScreen* c) {
   curr = c;
   _next_refresh = 100;
 }
-
+ 
 /*
   hardware-agnostic pre-shutdown activity should be done here
 */
 void UITask::shutdown(bool restart){
-
+ 
   #ifdef PIN_BUZZER
   /* note: we have a choice here -
      we can do a blocking buzzer.loop() with non-deterministic consequences
@@ -1101,9 +1115,9 @@ void UITask::shutdown(bool restart){
   uint32_t buzzer_timer = millis(); // fail-safe shutdown
   while (buzzer.isPlaying() && (millis() - 2500) < buzzer_timer)
     buzzer.loop();
-
+ 
   #endif // PIN_BUZZER
-
+ 
   if (restart) {
     _board->reboot();
   } else {
@@ -1114,7 +1128,7 @@ void UITask::shutdown(bool restart){
     _board->powerOff();
   }
 }
-
+ 
 bool UITask::isButtonPressed() const {
 #ifdef PIN_USER_BTN
   return user_btn.isPressed();
@@ -1122,7 +1136,7 @@ bool UITask::isButtonPressed() const {
   return false;
 #endif
 }
-
+ 
 void UITask::loop() {
   char c = 0;
 #if UI_HAS_JOYSTICK
@@ -1216,22 +1230,6 @@ void UITask::loop() {
 #endif
     next_backlight_btn_check = millis() + 300;
   }
-#endif
-#if defined(UI_HAS_TOUCH)
-  // touch nav: tap left/right/centre -> KEY_PREV/KEY_NEXT/KEY_ENTER, long press -> ENTER
-  {
-    static bool touch_was_down = false;
-    static int touch_down_x = 0, touch_down_y = 0;
-    static unsigned long touch_down_at = 0;
-    int tx = 0, ty = 0;
-    bool touch_now = (_display != NULL) && _display->getTouch(&tx, &ty);
-    if (touch_now && !touch_was_down) {            // touch start
-      touch_down_x = tx; touch_down_y = ty;
-      touch_down_at = millis();
-      touch_was_down = true;
-    } else if (!touch_now && touch_was_down) {     // touch release -> tap
-      touch_was_down = false;
-      unsigned long held = millis() - touch_down_at;
       if (!_display->isOn()) {
         c = checkDisplayOn(KEY_ENTER);             // first tap just wakes the screen
       } else if (held >= 800) {
@@ -1249,21 +1247,21 @@ void UITask::loop() {
     }
   }
 #endif
-
+ 
   if (c != 0 && curr) {
     curr->handleInput(c);
     _auto_off = millis() + AUTO_OFF_MILLIS;   // extend auto-off timer
     _next_refresh = 100;  // trigger refresh
   }
-
+ 
   userLedHandler();
-
+ 
 #ifdef PIN_BUZZER
   if (buzzer.isPlaying())  buzzer.loop();
 #endif
-
+ 
   if (curr) curr->poll();
-
+ 
 #ifdef MORSE_COMPOSE_ENABLED
   // Channel picker → MorseScreen transition
   if (curr == morse_channel_picker) {
@@ -1280,7 +1278,7 @@ void UITask::loop() {
       gotoHomeScreen();
     }
   }
-
+ 
   // MorseScreen send/exit handling
   if (curr == morse_screen) {
     MorseScreen* ms = (MorseScreen*)morse_screen;
@@ -1306,7 +1304,7 @@ void UITask::loop() {
     }
   }
 #endif
-
+ 
   if (_display != NULL && _display->isOn()) {
     if (millis() >= _next_refresh && curr) {
       _display->startFrame();
@@ -1341,11 +1339,11 @@ void UITask::loop() {
     }
 #endif
   }
-
+ 
 #ifdef PIN_VIBRATION
   vibration.loop();
 #endif
-
+ 
 #ifdef AUTO_SHUTDOWN_MILLIVOLTS
   if (millis() > next_batt_chck) {
     uint16_t milliVolts = getBattMilliVolts();
@@ -1367,7 +1365,7 @@ void UITask::loop() {
   }
 #endif
 }
-
+ 
 char UITask::checkDisplayOn(char c) {
   if (_display != NULL) {
     if (!_display->isOn()) {
@@ -1379,7 +1377,7 @@ char UITask::checkDisplayOn(char c) {
   }
   return c;
 }
-
+ 
 char UITask::handleLongPress(char c) {
   if (millis() - ui_started_at < 8000) {   // long press in first 8 seconds since startup -> CLI/rescue
     the_mesh.enterCLIRescue();
@@ -1387,7 +1385,7 @@ char UITask::handleLongPress(char c) {
   }
   return c;
 }
-
+ 
 char UITask::handleDoubleClick(char c) {
   MESH_DEBUG_PRINTLN("UITask: double-click triggered");
   checkDisplayOn(c);
@@ -1412,7 +1410,7 @@ char UITask::handleDoubleClick(char c) {
 #endif
   return c;
 }
-
+ 
 char UITask::handleTripleClick(char c) {
   MESH_DEBUG_PRINTLN("UITask: triple click triggered");
   checkDisplayOn(c);
@@ -1420,7 +1418,7 @@ char UITask::handleTripleClick(char c) {
   c = 0;
   return c;
 }
-
+ 
 bool UITask::getGPSState() {
   if (_sensors != NULL) {
     int num = _sensors->getNumSettings();
@@ -1432,7 +1430,7 @@ bool UITask::getGPSState() {
   }
   return false;
 }
-
+ 
 void UITask::toggleGPS() {
     if (_sensors != NULL) {
     // toggle GPS on/off
@@ -1456,7 +1454,7 @@ void UITask::toggleGPS() {
     }
   }
 }
-
+ 
 void UITask::toggleBuzzer() {
     // Toggle buzzer quiet mode
   #ifdef PIN_BUZZER
