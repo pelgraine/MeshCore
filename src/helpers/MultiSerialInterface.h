@@ -95,6 +95,10 @@ public:
     _enabled = true;
     for(auto iface : _interfaces){
       if(iface.instance){
+#ifdef BLE_OFF_AT_BOOT
+        // Bluetooth stays off at start-up; the user switches it on (enableBluetooth())
+        if(iface.type == InterfaceType::Bluetooth) continue;
+#endif
         iface.instance->enable();
       }
     }

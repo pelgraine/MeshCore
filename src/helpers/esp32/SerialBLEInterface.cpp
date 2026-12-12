@@ -43,8 +43,21 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
     sprintf(name, "%02X%02X%02X%02X%02X%02X",    // modify (IN-OUT param)
           addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
   }
+#ifdef BLE_OFF_AT_BOOT
+  // Keep the device name and stop here. Bluetooth itself is started by
+  // _realBegin(), on the first enable() (see the header).
+  snprintf(_dev_name, sizeof(_dev_name), "%s%s", prefix, name);
+  _begun = false;
+}
+
+// Delayed Bluetooth start: the rest of what begin() does on other builds.
+void SerialBLEInterface::_realBegin() {
+  const char* dev_name = _dev_name;
+  uint32_t pin_code = _pin_code;
+#else
   char dev_name[32+16];
   sprintf(dev_name, "%s%s", prefix, name);
+#endif
 
   // Create the BLE Device
   BLEDevice::init(dev_name);
@@ -329,6 +342,13 @@ void SerialBLEInterface::clearBuffers() {
 void SerialBLEInterface::enable() {
   if (_isEnabled) return;
 
+#ifdef BLE_OFF_AT_BOOT
+  if (!_begun) {        // first switch-on since boot: start Bluetooth now
+    _realBegin();
+    _begun = true;
+  }
+#endif
+
   _isEnabled = true;
   clearBuffers();
 
@@ -348,6 +368,12 @@ void SerialBLEInterface::enable() {
 }
 
 void SerialBLEInterface::disable() {
+#ifdef BLE_OFF_AT_BOOT
+  if (!_begun) {        // Bluetooth was never started (e.g. factory reset with it off): nothing to stop
+    _isEnabled = false;
+    return;
+  }
+#endif
   _isEnabled = false;
 
   BLE_DEBUG_PRINTLN("SerialBLEInterface::disable");

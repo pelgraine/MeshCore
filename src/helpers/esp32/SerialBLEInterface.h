@@ -20,6 +20,14 @@
 // Verified on a fenix 7S against a T-Deck Max (Meck) 2026-10-26.
 // Phones still pair while the flag is on, without a PIN.
 
+// BLE_OFF_AT_BOOT (build flag): Bluetooth is not started at boot (ported from
+// Meck). begin() only keeps the device name and PIN; the Bluetooth controller
+// and the services are started by the first enable(), which happens when the
+// user switches Bluetooth on from the home screen's Bluetooth page. Once
+// started, Bluetooth stays started until the next reboot; switching it off
+// after that stops advertising and the services, as before. Start-up skips
+// Bluetooth in MultiSerialInterface::enable() when this flag is set.
+
 class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLEServerCallbacks, BLECharacteristicCallbacks {
   BLEServer *pServer;
   BLEService *pService;
@@ -31,6 +39,11 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   int      _rx_len;                  // bytes collected so far (-1 = not mid-frame)
   uint8_t  _remote_bda[6];           // peer address, for the phone interval request in onMtuChanged()
   uint16_t _peer_mtu;                // MTU this peer negotiated (23 until it raises it; phones do, the watch doesn't)
+#endif
+#ifdef BLE_OFF_AT_BOOT
+  char _dev_name[32+16];             // device name kept from begin() for the delayed start
+  bool _begun;                       // true once Bluetooth has been started (by the first enable())
+  void _realBegin();                 // starts the controller and services; called once, from enable()
 #endif
   bool deviceConnected;
   bool oldDeviceConnected;
@@ -80,6 +93,10 @@ public:
     _tx_off = 0; _rx_len = -1;
     memset(_remote_bda, 0, sizeof(_remote_bda));
     _peer_mtu = 23;
+#endif
+#ifdef BLE_OFF_AT_BOOT
+    _dev_name[0] = 0;
+    _begun = false;
 #endif
     deviceConnected = false;
     oldDeviceConnected = false;

@@ -431,7 +431,11 @@ public:
         #else
         display.drawTextCentered(display.width() / 2, 43, "< Connected >");
         #endif
+#ifdef BLE_OFF_AT_BOOT
+      } else if (_task->isBluetoothEnabled() && the_mesh.getBLEPin() != 0) { // BT pin, only while Bluetooth is on
+#else
       } else if (the_mesh.getBLEPin() != 0) { // BT pin
+#endif
         display.setColor(UIColor::warning_txt);
         sprintf(tmp, "Pin:%d", the_mesh.getBLEPin());
         #ifdef UI_SHOW_CLOCK
