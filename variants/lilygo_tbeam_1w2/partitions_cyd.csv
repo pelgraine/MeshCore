@@ -1,0 +1,12 @@
+# Flash layout for LilyGo_TBeam_1W2_companion_radio_ble_cyd.
+# The other 1W2 builds use the core's default.csv: two 1.25 MB program slots (app0, app1),
+# then the storage area. The CYD build has Bluetooth and Wi-Fi (ESP-NOW) together and does
+# not fit in 1.25 MB, so here app0 takes both slots (2.5 MB). Everything else is exactly
+# where default.csv puts it, so the node's stored settings, contacts and channels are found
+# unchanged when switching between this build and the other 1W2 builds.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x280000,
+spiffs,   data, spiffs,  0x290000,0x160000,
+coredump, data, coredump,0x3F0000,0x10000,

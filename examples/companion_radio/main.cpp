@@ -272,6 +272,10 @@ int sdSettingsBackupNow() {
   UITask ui_task(&board, &interface_manager);
 #endif
 
+#ifdef CYD_LINK
+  #include "CydLink.h"   // ESP-NOW link to a CYD touch screen (ui-new/CydLink.cpp)
+#endif
+
 StdRNG fast_rng;
 SimpleMeshTables tables;
 MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
@@ -622,6 +626,11 @@ void setup() {
   DIAG_STEP("screen ready (home screen)");
 #endif
 
+#ifdef CYD_LINK
+  cyd_link.begin();
+  DIAG_STEP("CYD link started");
+#endif
+
   board.onBootComplete();
   DIAG_STEP("setup done");
 #ifdef DIAG_TIMING
@@ -652,6 +661,9 @@ void loop() {
   DIAG_TIME(DIAG_BOARD, board.loop());
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
+#endif
+#ifdef CYD_LINK
+  cyd_link.loop();
 #endif
 
   if (!the_mesh.hasPendingWork()) {
