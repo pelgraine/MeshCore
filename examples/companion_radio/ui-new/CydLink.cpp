@@ -132,13 +132,18 @@ void CydLink::forget() {
 }
 
 void CydLink::sendStatus() {
-  CydPktChanSummary pkt;
-  cydPktInit(&pkt.h, CYD_PKT_STATUS);
+  CydPktStatus pkt;
+  memset(&pkt, 0, sizeof(pkt));
+  cydPktInit(&pkt.s.h, CYD_PKT_STATUS);
   uint8_t count;
   uint32_t sig;
   chanSummary(count, sig);
-  pkt.chan_count = count;
-  pkt.chan_sig = sig;
+  pkt.s.chan_count = count;
+  pkt.s.chan_sig = sig;
+  // for the CYD's home screen: this node's clock, time zone setting and name
+  pkt.time_now = the_mesh.getRTCClock()->getCurrentTime();
+  pkt.tz_offset = the_mesh.getNodePrefs()->tz_offset;
+  strncpy(pkt.node_name, the_mesh.getNodeName(), CYD_LINK_NAME_LEN - 1);
   sendTo(_peer, &pkt, sizeof(pkt));
 }
 

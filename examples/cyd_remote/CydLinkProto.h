@@ -13,7 +13,8 @@
 // listens to its partner's address.
 //
 // Normal running:
-//   CYD -> 1W2 : HELLO every few seconds        1W2 -> CYD : STATUS (channel count and signature)
+//   CYD -> 1W2 : HELLO every few seconds        1W2 -> CYD : STATUS (channel count and signature,
+//                                                             the 1W2's clock and node name)
 //   CYD -> 1W2 : GET_CHANS when its list differs 1W2 -> CYD : one CHAN per channel, then CHANS_END
 //   1W2 -> CYD : MSG for each channel message the 1W2 receives
 #pragma once
@@ -64,6 +65,15 @@ struct __attribute__((packed)) CydPktChanSummary {
   CydPktHeader h;
   uint8_t  chan_count;   // channels in use on the 1W2
   uint32_t chan_sig;     // signature of their slots and names (cydSigAdd)
+};
+
+// STATUS as newer 1W2 firmware sends it: the summary, then the 1W2's clock and name.
+// Older 1W2 firmware sends only the summary; the CYD accepts either length.
+struct __attribute__((packed)) CydPktStatus {
+  CydPktChanSummary s;
+  uint32_t time_now;     // 1W2 clock, seconds since 1970 (UTC); below 1700000000 = not set
+  int8_t   tz_offset;    // hours to add for local time (the 1W2's tz_offset setting)
+  char     node_name[CYD_LINK_NAME_LEN];
 };
 
 struct __attribute__((packed)) CydPktChan {
