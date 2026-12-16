@@ -16,6 +16,9 @@ static uint32_t _atoi(const char* sp) {
 
 // interface manager
 #include <helpers/MultiSerialInterface.h>
+#if defined(SCREEN_OFF_POWER_SAVE) && defined(ESP32)
+  #include "esp_pm.h"   // screen-off power saving, see the end of loop()
+#endif
 MultiSerialInterface interface_manager;
 
 // include bluetooth interface
@@ -708,6 +711,41 @@ void loop() {
     #endif
       last_wifi_reconnect_attempt = millis();
     }
+  }
+#endif
+
+#if defined(SCREEN_OFF_POWER_SAVE) && defined(ESP32) && defined(DISPLAY_CLASS)
+  // ---------------------------------------------------------------------------
+  // Screen-off power saving, ported from Meck's T-Deck Max locked power saving.
+  // Needs IoTThinks' PowerSaving Arduino Core 2.0.17 (see the build file); on
+  // the stock core esp_pm_configure() answers "not supported" and only the loop
+  // rest below applies.
+  //
+  // While the screen is off (the screen-off state stands in for Meck's lock
+  // screen), and GPS is off (its serial data needs a steady clock), ESP-IDF
+  // power management takes over the clock: code still runs at ESP32_CPU_FREQ,
+  // the clock drops to 10 MHz while every task is resting, and the chip may
+  // light-sleep. The loop then rests 50 ms per pass so that resting happens.
+  // RadioLibWrapper checks the radio's interrupt pin for any interrupt that
+  // light sleep hid (see RadioLibWrappers.cpp). With the screen on, power
+  // management is parked with all speeds equal, so the clock stays fixed.
+  // ---------------------------------------------------------------------------
+  {
+    static bool pmEngaged = false;
+    bool pmWanted = !display.isOn();
+  #if ENV_INCLUDE_GPS == 1
+    if (the_mesh.getNodePrefs()->gps_enabled) pmWanted = false;   // GPS serial data
+  #endif
+    if (pmWanted != pmEngaged) {
+      pmEngaged = pmWanted;
+      esp_pm_config_esp32s3_t pmCfg;
+      pmCfg.max_freq_mhz = ESP32_CPU_FREQ;
+      pmCfg.min_freq_mhz = pmWanted ? 10 : ESP32_CPU_FREQ;   // 10 MHz resting clock, as in Meck
+      pmCfg.light_sleep_enable = pmWanted;
+      esp_pm_configure(&pmCfg);
+      if (!pmWanted) setCpuFrequencyMhz(ESP32_CPU_FREQ);
+    }
+    if (pmEngaged) delay(50);
   }
 #endif
 

@@ -1,4 +1,3 @@
-
 #define RADIOLIB_STATIC_ONLY 1
 #include "RadioLibWrappers.h"
 #include "../DiagRadioTiming.h"   // test builds only (DIAG_TIMING); does nothing otherwise
@@ -14,6 +13,25 @@
 
 static volatile uint8_t state = STATE_IDLE;
 
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+// ---------------------------------------------------------------------------
+// TEST BUILD ONLY (IRQ_PIN_TEST). Answers one question about the radio's
+// interrupt pin: once it goes high, does it stay high until the firmware
+// clears the interrupt, or does it drop by itself (a pulse)?
+// Each received and each sent packet prints one "[IRQTEST]" line on USB serial:
+//   after_us  time from the pin going high to this check, in microseconds
+//   before    pin level just before the firmware clears the interrupt
+//   after     pin level just after the interrupt is cleared
+//   edges     how many times the pin has gone high since start-up
+// before=1 after=0 on every line: the pin is held until cleared.
+// before=0 on any line: the pin had already dropped by itself.
+// ---------------------------------------------------------------------------
+static volatile unsigned long irqtest_edge_us = 0;
+static volatile uint32_t irqtest_edges = 0;
+static unsigned long irqtest_tx_age = 0;
+static int irqtest_tx_before = -1;
+#endif
+
 // this function is called when a complete packet
 // is transmitted by the module
 static
@@ -23,7 +41,25 @@ static
 void setFlag(void) {
   // we sent a packet, set the flag
   state |= STATE_INT_READY;
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+  irqtest_edge_us = micros();
+  irqtest_edges++;
+#endif
 }
+
+#if defined(SCREEN_OFF_POWER_SAVE) && defined(P_LORA_DIO_1)
+// Ported from Meck (T-Deck Max locked power saving). Light sleep while the
+// screen is off can swallow the rising edge that calls setFlag(). The radio's
+// interrupt pin stays high until the interrupt is cleared (checked on the
+// T-Beam 1W2's LR2021 with the IRQ_PIN_TEST build, 16 Dec 2026), so checking
+// its level here finds an interrupt the edge missed. Setting the flag twice
+// is harmless.
+static inline void pollIrqPin() {
+  if (!(state & STATE_INT_READY) && digitalRead(P_LORA_DIO_1) == HIGH) {
+    state |= STATE_INT_READY;
+  }
+}
+#endif
 
 void RadioLibWrapper::begin() {
   _radio->setPacketReceivedAction(setFlag);  // this is also SentComplete interrupt
@@ -131,7 +167,14 @@ bool RadioLibWrapper::isInRecvMode() const {
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   int len = 0;
+#if defined(SCREEN_OFF_POWER_SAVE) && defined(P_LORA_DIO_1)
+  pollIrqPin();
+#endif
   if (state & STATE_INT_READY) {
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+    unsigned long irqtest_age = micros() - irqtest_edge_us;
+    int irqtest_before = digitalRead(P_LORA_DIO_1);
+#endif
     len = _radio->getPacketLength();
     if (len > 0) {
       if (len > sz) { len = sz; }
@@ -145,6 +188,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
         n_recv++;
       }
     }
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+    // readData() above has cleared the interrupt (RadioLib LR2021::readData)
+    Serial.printf("[IRQTEST] rx after_us=%lu before=%d after=%d len=%d edges=%lu\n",
+                  irqtest_age, irqtest_before, digitalRead(P_LORA_DIO_1), len,
+                  (unsigned long)irqtest_edges);
+#endif
     #if defined(USE_LR2021)
     state = STATE_RX;     // LR2021 stays in Rx after readData, calling startReceive while still in Rx throws -706 errors
     #else
@@ -181,7 +230,14 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
 }
 
 bool RadioLibWrapper::isSendComplete() {
+#if defined(SCREEN_OFF_POWER_SAVE) && defined(P_LORA_DIO_1)
+  pollIrqPin();
+#endif
   if (state & STATE_INT_READY) {
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+    irqtest_tx_age = micros() - irqtest_edge_us;
+    irqtest_tx_before = digitalRead(P_LORA_DIO_1);
+#endif
     state = STATE_IDLE;
     n_sent++;
     return true;
@@ -191,6 +247,15 @@ bool RadioLibWrapper::isSendComplete() {
 
 void RadioLibWrapper::onSendFinished() {
   _radio->finishTransmit();
+#if defined(IRQ_PIN_TEST) && defined(P_LORA_DIO_1)
+  // finishTransmit() above has cleared the interrupt (RadioLib LR2021::finishTransmit)
+  if (irqtest_tx_before >= 0) {   // only after a send that completed, not a timed-out one
+    Serial.printf("[IRQTEST] tx after_us=%lu before=%d after=%d edges=%lu\n",
+                  irqtest_tx_age, irqtest_tx_before, digitalRead(P_LORA_DIO_1),
+                  (unsigned long)irqtest_edges);
+    irqtest_tx_before = -1;
+  }
+#endif
   _board->onAfterTransmit();
   state = STATE_IDLE;
 }
